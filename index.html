@@ -1,0 +1,1385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<!-- Full screen on the iPhone home screen (the Flux Capacitor/Beemo
+     recipe that already fills his 16e edge to edge): no manifest,
+     viewport-fit=cover and a TRANSLUCENT status bar, so the art
+     bleeds under the clock to the glass corners. A solid black bar
+     reserves its strip and leaves exactly the black band he asked
+     to remove. JS sizes everything from the physical screen in
+     standalone (see viewSize), because iOS reports a shorter
+     viewport there and leaves an uncovered band at the bottom. -->
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="iBug">
+<meta name="theme-color" content="#000000">
+<title>iBug</title>
+<link rel="icon" type="image/png" sizes="512x512" href="assets/icon512.png">
+<link rel="icon" type="image/png" sizes="180x180" href="assets/icon180.png">
+<!-- Exact-size icons regenerated from the approved 512 master
+     (Lanczos + mild sharpen, solid background, no transparency for
+     iOS to composite/blur): 180 is the iPhone home-screen size, so
+     iOS never rescales it. He must delete and re-add an icon added
+     before this round to pick the new one up. -->
+<link rel="apple-touch-icon" sizes="180x180" href="assets/icon180.png">
+<link rel="apple-touch-icon" sizes="167x167" href="assets/icon167.png">
+<link rel="apple-touch-icon" sizes="152x152" href="assets/icon152.png">
+<link rel="apple-touch-icon" sizes="120x120" href="assets/icon120.png">
+<!-- Launch image at the 16e's exact physical pixels (390x844 @3x):
+     without it iOS shows a scaled snapshot while loading, which is
+     one of the blurs seen when opening from the home screen. -->
+<link rel="apple-touch-startup-image" media="(device-width:390px) and (device-height:844px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="assets/startup-1170x2532.jpg">
+<link rel="preload" as="image" href="assets/default_tall.webp">
+<link rel="preload" as="image" href="assets/welcome_tall.webp">
+<link rel="preload" as="image" href="assets/menu_tall.webp">
+<link rel="preload" as="image" href="assets/stock_tall.webp">
+<link rel="preload" as="image" href="assets/inside16e.webp">
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;background:#000;height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none}
+  body{position:fixed;inset:0;font-family:Helvetica,Arial,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  /* --app-w/--app-h are set by JS from the real visible size (the
+     physical screen in standalone, where iOS under-reports the
+     viewport); 100dvh is only the pre-JS fallback. */
+  #app{position:fixed;left:0;top:0;width:var(--app-w,100vw);height:var(--app-h,100dvh);background:#000;overflow:hidden;touch-action:none}
+  #cv{position:absolute;left:0;top:0;display:block;touch-action:none}
+  /* Entry/exit animation read from the original binary: hitMenu and
+     FirstLoad use UIViewAnimationTransitionFlipFromLeft (1) for 1.0s,
+     buttonActionDone (OK) FlipFromRight (2) for 1.0s
+     (beginAnimations/setAnimationDuration:1.0/setAnimationTransition:). */
+  #app{perspective:1100px}
+  .overlay{transform-origin:50% 50%;backface-visibility:hidden}
+  .overlay.flipInL{animation:flipInL 1s ease-in-out}
+  .overlay.fadeIn{animation:fadeIn .45s ease-out}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  /* start screen name he remembered, in the original menu lettering */
+  .welcome-title{position:absolute;left:47%;top:31%;margin:0;color:#fff;
+    font-family:Helvetica,Arial,sans-serif;font-weight:700;font-size:15cqw;letter-spacing:.4cqw;
+    text-shadow:0 .7cqw 1.4cqw rgba(0,0,0,.85)}
+  /* on tall phones the start art bleeds to the screen edges (the
+     ladybug's original edge crop meets the glass, no leather strip);
+     wider screens keep the whole art visible */
+  @media (min-aspect-ratio:2/5) and (max-aspect-ratio:11/20){
+    .stage.cover{top:50%;width:max(100vw,46.21vh);width:max(100vw,46.21dvh)}
+    #splash img{width:max(100vw,46.21vh);width:max(100vw,46.21dvh)}
+  }
+  .overlay.flipInR{animation:flipInR 1s ease-in-out}
+  .overlay.flipOutR{animation:flipOutR 1s ease-in-out;pointer-events:none}
+  .overlay.flipOutL{animation:flipOutL 1s ease-in-out;pointer-events:none}
+  @keyframes flipInL{from{transform:rotateY(-88deg)}to{transform:rotateY(0)}}
+  @keyframes flipInR{from{transform:rotateY(88deg)}to{transform:rotateY(0)}}
+  @keyframes flipOutR{from{transform:rotateY(0)}to{transform:rotateY(88deg)}}
+  @keyframes flipOutL{from{transform:rotateY(0)}to{transform:rotateY(-88deg)}}
+  /* Tall full-screen stage at the iPhone 16e ratio (1170x2532): the
+     original 320x480 art was extended with its own leather texture
+     (menu_tall/welcome_tall/default_tall/instructions_tall, cockroach
+     completed whole from the original sprite) so nothing is cut and
+     no black bar remains. On other ratios the leather backdrop fills
+     the rest; the art itself is never cropped or distorted. */
+  #splash{position:absolute;inset:0;z-index:8;display:none;background-image:url(assets/leather.webp);background-size:260px 320px;background-repeat:repeat}
+  #splash.on{display:block}
+  #splash img{position:absolute;left:50%;top:50%;width:min(100vw,46.21vh);width:min(100vw,46.21dvh);aspect-ratio:1170/2532;transform:translate(-50%,-50%);display:block}
+  .overlay{position:absolute;inset:0;display:none}
+  .overlay.on{display:block}
+  .backdrop{position:absolute;inset:0;background-image:url(assets/leather.webp);background-size:260px 320px;background-repeat:repeat}
+  /* Menu/instructions stage fits ABOVE the bottom safe area (home
+     indicator / shell tab bar): in his screen recording OK and
+     INSTRUCTIONS sat half-hidden behind the bottom bar. The leather
+     backdrop fills whatever the reserve leaves. */
+  #app{--safe-b:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
+  .stage{position:absolute;left:50%;top:calc(50% - var(--safe-b)/2);
+    width:min(100vw,calc((100vh - var(--safe-b))*0.4621));
+    width:min(100vw,calc((100dvh - var(--safe-b))*0.4621));
+    aspect-ratio:1170/2532;transform:translate(-50%,-50%);container-type:inline-size}
+  .stage>img.art{position:absolute;inset:0;width:100%;height:100%;display:block}
+  /* Standalone (added to the home screen): no reserve, no leather
+     strips — every stage covers the whole glass at the art's own
+     ratio, centred, so the 1170x2532 art lands 1:1 on the 16e's
+     physical pixels (no fractional rescale = no blur) and the
+     hotspots stay glued to the art. The buttons end ~7% above the
+     stage bottom, clear of the home indicator. Inside the Muse
+     preview the shell frame and its tab bar remain (that preview
+     cannot be full screen); the reserve above only applies there. */
+  html.standalone .stage{top:50%;width:max(var(--app-w,100vw),calc(var(--app-h,100dvh)*0.4621))}
+  html.standalone #splash img{width:max(var(--app-w,100vw),calc(var(--app-h,100dvh)*0.4621))}
+  .hot{position:absolute;background:transparent;border:0;padding:0;margin:0;cursor:pointer;min-height:0}
+  .hot:active{background:rgba(255,255,255,.16);border-radius:3cqw}
+  /* era UISwitch */
+  .switch{position:absolute;width:29.4%;height:8.85cqw;transform:translateY(-50%);border-radius:99px;border:.45cqw solid rgba(0,0,0,.55);
+    box-shadow:inset 0 .6cqw 1.2cqw rgba(0,0,0,.45),0 .3cqw .6cqw rgba(255,255,255,.18);
+    font-family:Helvetica,Arial,sans-serif;font-weight:700;font-size:4.4cqw;color:#fff;cursor:pointer;padding:0;overflow:hidden}
+  .switch .lab{position:absolute;top:50%;transform:translateY(-50%);text-shadow:0 -.3cqw .3cqw rgba(0,0,0,.5);letter-spacing:.1cqw}
+  .switch .knob{position:absolute;top:6%;height:88%;aspect-ratio:1/1;border-radius:50%;
+    background:linear-gradient(180deg,#fdfdfd,#c9ccd1 55%,#9aa0a8);box-shadow:0 .4cqw 1cqw rgba(0,0,0,.55),inset 0 .3cqw .5cqw #fff}
+  .switch.on{background:linear-gradient(180deg,#7aa7e8,#2f66c4 50%,#1d4fa3)}
+  .switch.on .lab{left:12%}.switch.on .knob{right:2%}
+  .switch:not(.on){background:linear-gradient(180deg,#f2f2f2,#c8c8c8 50%,#a8a8a8);color:#777}
+  .switch:not(.on) .lab{right:9%;text-shadow:0 .3cqw .3cqw #fff}
+  .switch:not(.on) .knob{left:2%}
+  .thumb{position:absolute;object-fit:cover;display:block}
+  /* the real file input sits invisibly over each picture box, so one tap
+     on Start/Background opens Photos directly (no synthetic click) */
+  input[type=file].photo{position:absolute;margin:0;padding:0;border:0;cursor:pointer;font-size:16px;z-index:3;
+    background:transparent;color:transparent;-webkit-appearance:none;appearance:none}
+  input[type=file].photo::file-selector-button{display:none}
+  input[type=file].photo::-webkit-file-upload-button{display:none}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="cv"></canvas>
+  <div id="splash" class="on"><img src="assets/default_tall.webp" alt=""></div>
+
+  <div class="overlay" id="welcome">
+    <div class="backdrop"></div>
+    <div class="stage cover">
+      <img class="art" src="assets/welcome_tall.webp" alt="">
+      <p class="welcome-title">iBug</p>
+      <button class="hot" id="welcomeOk" aria-label="Thank you" style="left:0;top:0;width:100%;height:100%"></button>
+    </div>
+  </div>
+
+  <div class="overlay" id="menu">
+    <div class="backdrop"></div>
+    <div class="stage">
+      <img class="art" src="assets/menu_tall.webp" alt="">
+      <!-- switch centres measured on the tall art's label text rows
+           (20.83 / 31.44 / 37.66 / 49.29%): they sat up to 1% high -->
+      <button class="switch" id="swCute" aria-label="Nice Bug" style="left:64.5%;top:20.83%"></button>
+      <button class="switch" id="swFeed" aria-label="Calories" style="left:64.5%;top:31.44%"></button>
+      <button class="switch" id="swSound" aria-label="Sound" style="left:64.5%;top:37.66%"></button>
+      <button class="switch" id="swSwipe" aria-label="Swipe" style="left:64.5%;top:49.29%"></button>
+      <img class="thumb" id="thumbStart" alt="" style="left:10.3%;top:63.74%;width:31.2%;height:26.1cqw">
+      <img class="thumb" id="thumbBg" alt="" style="left:58.4%;top:63.74%;width:31.2%;height:26.1cqw">
+      <input type="file" class="photo" id="fileStart" accept="image/*" aria-label="Start picture" style="left:4%;top:57.5%;width:43%;height:21.5%">
+      <input type="file" class="photo" id="fileBg" accept="image/*" aria-label="Background picture" style="left:53%;top:57.5%;width:43%;height:21.5%">
+      <button class="hot" id="resetBtn" aria-label="Reset" style="left:38%;top:75.4%;width:24%;height:4.84%"></button>
+      <button class="hot" id="menuOk" aria-label="OK" style="left:4%;top:85.39%;width:43%;height:7.65%"></button>
+      <button class="hot" id="menuInstr" aria-label="Instructions" style="left:53%;top:85.39%;width:43%;height:7.65%"></button>
+    </div>
+  </div>
+
+  <div class="overlay" id="instructions">
+    <div class="backdrop"></div>
+    <div class="stage">
+      <img class="art" src="assets/instructions_tall.webp" alt="">
+      <button class="hot" id="instrBack" aria-label="Back" style="left:0;top:0;width:100%;height:100%"></button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+var app=$('app'), cv=$('cv');
+/* alpha:false — the canvas is always fully painted, so the
+   compositor skips blending it with the page every frame. */
+var ctx=cv.getContext('2d',{alpha:false});
+
+/* ---------- settings (original keys) ---------- */
+/* Read from the original binary: iBugSizeKey stores BugSize itself
+   (default 1.0, loaded by resetBug/startBug; values below 1.0 are reset
+   to 1.0, and there is no upper clamp in the original). "Calories" is
+   not a slider in the IPA: it is the switchFeed UISwitch on that menu
+   row. Turning it off stores iBugFeedModeKey=false and resets BugSize
+   to 1.0; eating only grows the bug while feeding is enabled. The
+   customSlider ivar exists but is never created in this build. */
+var SIZE_MAX=2.4, SIZE_STEP=0.04;
+var S={cute:true,sound:true,swipe:true,feed:true,size:1};
+function loadSettings(){
+  try{
+    var g=function(k,d){var v=localStorage.getItem(k);return v===null?d:JSON.parse(v)};
+    S.cute=g('iBugCuteKey',true); S.sound=g('iBugAudioKey',true);
+    S.swipe=g('iBugSwipeKey',true); S.feed=g('iBugFeedModeKey',true);
+    S.size=parseFloat(g('iBugSizeKey',1));
+  }catch(e){}
+  if(!isFinite(S.size)||S.size<1||!S.feed)S.size=1;
+  S.size=Math.min(SIZE_MAX,S.size);
+}
+function saveSettings(){
+  try{
+    localStorage.setItem('iBugCuteKey',JSON.stringify(S.cute));
+    localStorage.setItem('iBugAudioKey',JSON.stringify(S.sound));
+    localStorage.setItem('iBugSwipeKey',JSON.stringify(S.swipe));
+    localStorage.setItem('iBugSizeKey',JSON.stringify(S.size));
+    localStorage.setItem('iBugFeedModeKey',JSON.stringify(S.feed));
+    localStorage.setItem('iBugMagicKey',JSON.stringify(S.swipe));
+    localStorage.setItem('iBugSetKey',JSON.stringify(true));
+  }catch(e){}
+}
+loadSettings();
+
+/* ---------- images ---------- */
+function img(src){
+  var i=new Image(); i.src=src;
+  /* decode off the critical path: a first-draw decode of the big
+     atlases mid-walk is a visible hitch (one of the travadinhas) */
+  if(i.decode)i.decode().catch(function(){});
+  return i;
+}
+var IMG={
+  stock:img('assets/stock_tall.webp'),
+  /* Inside-of-the-phone screen: the WHOLE iPhone 16e interior (iFixit
+     teardown photo, dentro-16e.png) in FRONT orientation, as seen behind
+     the screen glass: logic-board strip on the left, big battery on the
+     right, Taptic/speaker at the bottom, camera bracket top-right with
+     NO lens (the lens faces out of the phone; the bracket back is plain
+     metal cloned from the bracket itself). Every text block and both
+     Apple logos flipped back readable/upright in place.
+     Fills the 1170x2532 screen undistorted, no white margin. */
+  inside:img('assets/inside16e.webp'),
+  shell:img('assets/shell.webp'), shellCute:img('assets/shell_cute.webp'),
+  antenna:img('assets/antenna_sheet.webp'), legs:img('assets/legs_sheet.webp'),
+  crumb:img('assets/crumb.webp'),
+  /* The zap effect is extracted frame by frame from the iBug Classic
+     video screen (the IPA has no smoke/zap asset at all — full
+     inventory checked; the zap only ever existed in that Classic
+     build Apple kept out of the store). The tilted phone screen was
+     tracked and perspective-rectified per frame.
+     bolt.webp: 5x2 atlas, 10 frames at 12fps (47.74-48.50s), alpha
+     from the gain over the clean board frame — the real thick arc
+     column, white multifilament core, violet halo, thickening and
+     flickering exactly as filmed. Tile 144x448, landing point at
+     (70,405) inside the tile.
+     smoke.webp: 6x5 atlas, 26 frames at 8fps (48.67-51.78s), alpha
+     from cloud luminance — the real white-blue luminous cloud,
+     dense, churning, dissipating bottom-up. Tile 200x304. */
+  bolt:img('assets/bolt.webp'),
+  smoke:img('assets/smoke.webp')
+};
+var customStart=null, customBg=null; // Image objects from Photos (his screenshot lives only on the device)
+
+/* ---------- IndexedDB photos ---------- */
+var idb=null;
+function idbOpen(cb){
+  try{
+    var r=indexedDB.open('ibug',1);
+    r.onupgradeneeded=function(){r.result.createObjectStore('pics')};
+    r.onsuccess=function(){idb=r.result;cb&&cb()};
+    r.onerror=function(){cb&&cb()};
+  }catch(e){cb&&cb()}
+}
+function idbSet(k,blob){
+  if(!idb)return;
+  try{idb.transaction('pics','readwrite').objectStore('pics').put(blob,k)}catch(e){}
+}
+function idbDel(k){
+  if(!idb)return;
+  try{idb.transaction('pics','readwrite').objectStore('pics').delete(k)}catch(e){}
+}
+function idbGet(k,cb){
+  if(!idb){cb(null);return}
+  try{
+    var rq=idb.transaction('pics').objectStore('pics').get(k);
+    rq.onsuccess=function(){cb(rq.result||null)};
+    rq.onerror=function(){cb(null)};
+  }catch(e){cb(null)}
+}
+function blobToImg(blob,cb){
+  if(!blob){cb(null);return}
+  var url=URL.createObjectURL(blob), i=new Image();
+  i.onload=function(){cb(i,url)}; i.onerror=function(){cb(null)};
+  i.src=url;
+}
+function refreshThumbs(){
+  $('thumbStart').src=customStart?customStart.src:'assets/stock_tall.webp';
+  $('thumbBg').src=customBg?customBg.src:'assets/inside16e.webp';
+}
+idbOpen(function(){
+  idbGet('start',function(b){blobToImg(b,function(i){customStart=i;refreshThumbs()})});
+  idbGet('bg',function(b){blobToImg(b,function(i){customBg=i;refreshThumbs()})});
+});
+refreshThumbs();
+
+/* ---------- audio (original .caf -> mp3, WebAudio, one at a time) ---------- */
+var AC=null, buffers={}, curSrc=null, curName=null, walkSrc=null, walkGain=null, audioReady=false;
+var SOUNDS=['menu','walking','eating','feed','ouch','relax','tickle'];
+function initAudio(){
+  if(AC){ if(AC.state==='suspended')AC.resume(); return; }
+  try{
+    AC=new (window.AudioContext||window.webkitAudioContext)();
+    walkGain=AC.createGain(); walkGain.gain.value=0; walkGain.connect(AC.destination);
+    SOUNDS.forEach(function(n){
+      fetch('assets/'+n+'.mp3').then(function(r){return r.arrayBuffer()})
+        .then(function(ab){return AC.decodeAudioData(ab)})
+        .then(function(buf){buffers[n]=buf;audioReady=true})
+        .catch(function(){});
+    });
+  }catch(e){}
+}
+function stopCur(){ if(curSrc){try{curSrc.stop()}catch(e){} curSrc=null;curName=null;} }
+function play(name){
+  if(!S.sound||!AC||!buffers[name])return;
+  if(curName===name)return;
+  stopCur();
+  var s=AC.createBufferSource(); s.buffer=buffers[name];
+  var g=AC.createGain(); g.gain.value=(name==='menu')?0.9:1;
+  s.connect(g); g.connect(AC.destination);
+  curSrc=s; curName=name;
+  s.onended=function(){ if(curSrc===s){curSrc=null;curName=null;} };
+  s.start();
+}
+var walkLevel=-1;
+function setWalking(on,level){
+  if(!AC||!buffers.walking)return;
+  /* called every frame: only touch the gain automation when the
+     target actually changes — queueing a setTargetAtTime 60x/s
+     forever is needless audio-thread work */
+  var target=(on&&S.sound&&!curName)?0.3+0.55*(level||0.6):0;
+  if(target>0&&!walkSrc){
+    walkSrc=AC.createBufferSource(); walkSrc.buffer=buffers.walking; walkSrc.loop=true;
+    walkSrc.connect(walkGain); walkSrc.start();
+    walkLevel=-1;
+  }
+  if(Math.abs(target-walkLevel)>0.06){
+    walkLevel=target;
+    walkGain.gain.setTargetAtTime(target,AC.currentTime,target>0?0.12:0.1);
+  }
+}
+function stopAllAudio(){ stopCur(); stopShockSound(); if(walkGain&&AC)walkGain.gain.setTargetAtTime(0,AC.currentTime,0.05); }
+
+/* Electric zap on the inside board picture, in the iBug Classic video
+   format: a thick violet arc column drops from the top of the screen
+   onto the bug, white-blue smoke bursts under it and fills the whole
+   screen, then dissipates with the bug alive again. The App Store IPA has no zap
+   trigger and none of its seven .caf sounds is a zap (the video's own
+   description says zapping/grabbing were not allowed into the store),
+   so the crackle/hiss below is synthesised and declared. It only runs
+   on the board picture and cancels on swipe/menu/hide. */
+var shockNodes=null, shockNoise=null;
+function playShock(){
+  if(!S.sound||!AC)return;
+  stopShockSound(); stopCur();
+  try{
+    if(!shockNoise){
+      shockNoise=AC.createBuffer(1,AC.sampleRate,AC.sampleRate);
+      var d=shockNoise.getChannelData(0);
+      for(var i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+    }
+    var t0=AC.currentTime, dur=0.9;
+    var src=AC.createBufferSource(); src.buffer=shockNoise; src.loop=true;
+    var bp=AC.createBiquadFilter(); bp.type='bandpass'; bp.Q.value=0.6;
+    bp.frequency.setValueAtTime(2900,t0);
+    bp.frequency.exponentialRampToValueAtTime(520,t0+1.6);
+    var g=AC.createGain(); g.gain.setValueAtTime(0,t0);
+    for(var t=0;t<dur;t+=0.045)
+      g.gain.linearRampToValueAtTime(0.04+Math.random()*0.22,t0+t);
+    /* crackle (bolt, ~0.85s) settles into the smoke hiss, which holds
+       while the screen is full and fades as it dissipates (~4.2s) */
+    g.gain.linearRampToValueAtTime(0.034,t0+1.2);
+    g.gain.linearRampToValueAtTime(0.026,t0+3.1);
+    g.gain.linearRampToValueAtTime(0,t0+4.15);
+    src.connect(bp); bp.connect(g); g.connect(AC.destination);
+    var osc=AC.createOscillator(); osc.type='sawtooth'; osc.frequency.value=110;
+    var og=AC.createGain(); og.gain.setValueAtTime(0.035,t0);
+    og.gain.linearRampToValueAtTime(0,t0+dur);
+    osc.connect(og); og.connect(AC.destination);
+    src.start(t0); src.stop(t0+4.25);
+    osc.start(t0); osc.stop(t0+dur+0.05);
+    shockNodes={src:src,osc:osc};
+  }catch(e){}
+}
+function stopShockSound(){
+  if(!shockNodes)return;
+  try{shockNodes.src.stop()}catch(e){}
+  try{shockNodes.osc.stop()}catch(e){}
+  shockNodes=null;
+}
+
+/* ---------- bug state ---------- */
+var state='splash'; // splash (Default) -> welcome (THANK YOU) -> menu -> main
+var deskOn=false, deskAnim=0, deskDir=1; // slide transition 0..1
+var bug={x:160,y:340,angle:0,vx:0,vy:0,mode:'idle',t:0,legPhase:0,legRest:1,antFrame:0,
+         rx:160,ry:340,rangle:0,rleg:0,rant:0,rwiggle:0,rsquash:0,
+         target:null,wiggle:0,content:0,rest:0.9,speed:0,bank:0,bob:0,sway:Math.random()*6.28,tempo:Math.random()*6.28,stuckT:0,
+         squash:0,squashV:0,flinch:0,
+         size:S.size,sizeTarget:S.size,growthPulse:0};
+var crumbs=[], eatCrumb=null;
+var shockTimer=1.1; // seconds until the next zap while on the board
+/* Zap timeline measured frame by frame from the Classic video
+   (bolt strikes ~47.70s, smoke bursts under it ~48.55s, whiteout
+   48.65s, dense until ~50.7s, clear 51.83s — ~4.2s total), played
+   back with the extracted real frames at their filmed rates:
+   bolt 12fps, smoke 8fps starting at the whiteout frame. */
+var SHOCK_DUR=4.2, BOLT_END=0.93, SMOKE_BORN=0.78, SMOKE_FULL=0.98;
+var smokeLayer=null, smokeMask=null, smokeBlobs=[], zapMirror=false;
+function onCircuit(){ return deskOn&&!customBg; }
+function sizeSpeed(){ return 1/(0.72+0.28*bug.size); }
+/* Orientation-aware screen margins from the real sprite extents
+   (legs/shell/antennae reach ~96 units sideways and ~140 along the
+   body in container space, drawn at 0.66*BugSize): antennae, legs
+   and tail are never clipped by the screen edge, even at 2.4x and
+   mid-turn. Target picking uses a slightly tighter margin so she
+   still roams the whole tall screen. */
+function clampBug(dt){
+  var c=Math.abs(Math.cos(bug.angle)),sn=Math.abs(Math.sin(bug.angle)),k=0.66*bug.size;
+  var hxT=Math.min(158,(96*c+140*sn)*k+3), hyT=Math.min(view.h/2-2,(96*sn+140*c)*k+3);
+  /* The margin depends on her angle, so turning beside a wall used
+     to teleport her inward by up to ~5 units in one frame (and the
+     push direction fed back into her heading: a trembling limit
+     cycle in corners). The margin now moves at most 70 u/s, so she
+     glides off the wall instead of being shoved. */
+  if(bug.hx===undefined||!dt){bug.hx=hxT;bug.hy=hyT;}
+  else{
+    var cap=70*dt;
+    bug.hx+=Math.max(-cap,Math.min(cap,hxT-bug.hx));
+    bug.hy+=Math.max(-cap,Math.min(cap,hyT-bug.hy));
+  }
+  var hx=bug.hx, hy=bug.hy;
+  bug.x=Math.max(hx,Math.min(320-hx,bug.x));
+  bug.y=Math.max(hy,Math.min(view.h-hy,bug.y));
+  /* pressed into a wall/corner: bleed the outward velocity so she
+     settles there calmly instead of storing push that makes the
+     heading and legs tremble against the edge */
+  if(bug.x<=hx+0.01&&bug.vx<0)bug.vx=0;
+  if(bug.x>=320-hx-0.01&&bug.vx>0)bug.vx=0;
+  if(bug.y<=hy+0.01&&bug.vy<0)bug.vy=0;
+  if(bug.y>=view.h-hy-0.01&&bug.vy>0)bug.vy=0;
+}
+/* Wander targets stay inside the centre region her body can
+   actually reach at any heading; a target beyond the wall margin
+   left her pushing the edge forever, trembling in place. */
+function marginX(){ return Math.min(118,92*bug.size+8); }
+function marginY(){ return Math.min(168,104*bug.size+8); }
+function startReaction(mode){
+  bug.mode=mode;bug.t=0;bug.target=null;
+  bug.squashV+=(mode==='ouch'||mode==='shake')?-2.6:-1.9;
+  bug.flinch=1;
+}
+
+/* Offscreen smoke layer, rendered at 1.5x design size: the real
+   Classic-video cloud texture (assets/smoke.webp atlas) churns there
+   under a birth/dissipation alpha mask, then lands on screen in one
+   draw. No per-frame blur, so the phone stays smooth. */
+function getSmokeLayer(){
+  var SS=2, w=Math.round(320*SS), h=Math.max(480,Math.round(view.h*SS));
+  if(!smokeLayer||smokeLayer.width!==w||smokeLayer.height!==h){
+    smokeLayer=document.createElement('canvas');
+    smokeLayer.width=w; smokeLayer.height=h;
+    smokeMask=document.createElement('canvas');
+    smokeMask.width=w; smokeMask.height=h;
+  }
+  return smokeLayer;
+}
+/* Irregular cloud edge for the birth/dissipation mask, rolled fresh
+   each zap so the smoke never expands as a perfect circle. */
+function makeSmokeBlobs(){
+  smokeBlobs=[];
+  for(var i=0;i<18;i++){
+    smokeBlobs.push({
+      ang:(i/18)*Math.PI*2+(Math.random()-0.5)*0.5,
+      dist:0.5+Math.random()*0.5,
+      r:0.3+Math.random()*0.28,
+      x:Math.random()*320,
+      drop:Math.random()*70,
+      wr:55+Math.random()*75
+    });
+  }
+}
+function startShock(vx,vy){
+  if(state!=='main'||!onCircuit()||deskAnim>0||bug.mode==='shock')return;
+  bug.mode='shock'; bug.t=0; bug.target=null;
+  bug.vx=(vx||0)*0.32; bug.vy=(vy||0)*0.32;
+  shockTimer=4.5+Math.random()*4;
+  zapMirror=Math.random()<0.5; makeSmokeBlobs();
+  playShock();
+}
+function cancelShock(){
+  if(bug.mode==='shock'){bug.mode='idle';bug.t=0;bug.wiggle=0;bug.rest=0.3;bug.vx=0;bug.vy=0;}
+  stopShockSound();
+}
+/* ---------- tilt pipeline (anti-trepidação) ----------
+   The jitter he filmed on the real 16e came from here: raw sensor
+   values drove her directly, the dead zone was only ~5 degrees and
+   the fixed centre (beta=45) meant that holding the phone straight
+   up facing him read as a constant full push downwards — she stayed
+   pinned to the bottom edge trembling, and every hand tremor or
+   dead-zone crossing flipped her between tilt-push and autonomous
+   wander frame by frame. Now:
+   - "straight" is calibrated from how he actually holds the phone
+     when he taps OK into the game (0.7s average), and the neutral
+     pose slowly follows posture drift while she is inside the dead
+     zone (tau 6s), freezing the moment a clear tilt begins;
+   - sensor values pass a low-pass filter (tau 0.22s) and the drive
+     vector a second one (tau 0.28s), so +-2-3 degree hand jitter at
+     60Hz becomes a fraction of a degree;
+   - generous dead zone around straight: 8 degrees sideways,
+     10 degrees forward/back, then a smooth ramp over the next
+     18 degrees to full drive toward that side/corner;
+   - hysteresis: tilt takes ownership only above drive 0.10 and
+     hands back below 0.045, with a short rest before the autonomous
+     wander resumes, so the two never fight in the same frame. */
+var TILT_TAU=0.22, TILT_DRIVE_TAU=0.28, TILT_DEAD_X=8, TILT_DEAD_Y=10,
+    TILT_RAMP=18, TILT_ENGAGE=0.10, TILT_RELEASE=0.045, TILT_MAX_SPEED=160;
+var tilt={at:0,fBeta:null,fGamma:null,neutralBeta:55,neutralGamma:0,
+          driveX:0,driveY:0,owns:false,
+          calibPending:false,calibStart:0,calibN:0,calibBeta:0,calibGamma:0};
+function startTiltCalibration(){
+  tilt.calibPending=true; tilt.calibStart=0; tilt.calibN=0;
+  tilt.calibBeta=0; tilt.calibGamma=0;
+  tilt.driveX=0; tilt.driveY=0; tilt.owns=false;
+}
+function tiltAxis(dev,dead){
+  var a=Math.abs(dev);
+  if(a<=dead)return 0;
+  var f=Math.min(1,(a-dead)/TILT_RAMP);
+  f=f*f*(3-2*f);
+  return dev<0?-f:f;
+}
+function onOrientation(beta,gamma){
+  if(beta===null||gamma===null||beta===undefined||gamma===undefined)return;
+  var now=performance.now();
+  if(tilt.fBeta===null||now-tilt.at>600){
+    tilt.fBeta=beta; tilt.fGamma=gamma; /* first sample / long gap: snap */
+  }else{
+    var dtS=Math.max(0.001,Math.min(0.25,(now-tilt.at)/1000));
+    var alpha=1-Math.exp(-dtS/TILT_TAU);
+    tilt.fBeta+=(beta-tilt.fBeta)*alpha;
+    tilt.fGamma+=(gamma-tilt.fGamma)*alpha;
+  }
+  tilt.at=now;
+  if(tilt.calibPending&&state==='main'){
+    if(!tilt.calibStart)tilt.calibStart=now;
+    tilt.calibBeta+=beta; tilt.calibGamma+=gamma; tilt.calibN++;
+    if(now-tilt.calibStart>=700&&tilt.calibN>=5){
+      tilt.neutralBeta=Math.max(-10,Math.min(100,tilt.calibBeta/tilt.calibN));
+      tilt.neutralGamma=Math.max(-45,Math.min(45,tilt.calibGamma/tilt.calibN));
+      tilt.calibPending=false;
+      tilt.fBeta=beta; tilt.fGamma=gamma;
+      tilt.driveX=0; tilt.driveY=0; tilt.owns=false;
+    }
+  }
+}
+var view={w:320,h:480,s:1,dpr:1,cssW:0,cssH:0};
+
+/* Full-screen sizing (Flux Capacitor lesson): in a home-screen
+   launch with a translucent status bar iOS reports a viewport
+   shorter than the glass and shifts the page up, leaving an
+   uncovered band at the bottom — so in standalone the physical
+   screen size wins. In a tab/preview the visual viewport is the
+   honest visible area. */
+var EMBEDDED=false; try{EMBEDDED=window.self!==window.top;}catch(e){EMBEDDED=true;}
+var STANDALONE=(navigator.standalone===true)||
+  (window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);
+if(STANDALONE&&!EMBEDDED)document.documentElement.classList.add('standalone');
+function viewSize(){
+  var vw=window.innerWidth||0, vh=window.innerHeight||0;
+  var de=document.documentElement;
+  if(!(vw>0)&&de)vw=de.clientWidth||0;
+  if(!(vh>0)&&de)vh=de.clientHeight||0;
+  var vv=window.visualViewport;
+  if(vv&&vv.width>0&&vv.height>0&&!STANDALONE){
+    vw=vw>0?Math.min(vw,vv.width):vv.width;
+    vh=vh>0?Math.min(vh,vv.height):vv.height;
+  }
+  var sw=0,sh=0;
+  try{sw=window.screen.width||0;sh=window.screen.height||0;}catch(e){}
+  if(STANDALONE&&!EMBEDDED&&sw>0&&sh>0){
+    var land=(vw>200&&vh>200)?vw>vh:sw>sh;
+    vw=Math.max(vw,land?Math.max(sw,sh):Math.min(sw,sh));
+    vh=Math.max(vh,land?Math.min(sw,sh):Math.max(sw,sh));
+  }
+  if(!(vw>0))vw=sw>0?Math.min(sw,sh||sw):390;
+  if(!(vh>0))vh=sh>0?Math.max(sw,sh):844;
+  return{w:Math.round(vw),h:Math.round(vh)};
+}
+function resize(){
+  var vs=viewSize();
+  /* Render at the phone's REAL physical resolution. This was
+     capped at DPR 2 on a DPR 3 phone (16e): the whole game was
+     rendered at 780px wide and upscaled to 1170 — that upscale
+     was the blur when opening from the home screen. */
+  var dpr=Math.min(window.devicePixelRatio||1,3);
+  if(vs.w===view.cssW&&vs.h===view.cssH&&dpr===view.dpr)return;
+  view.cssW=vs.w; view.cssH=vs.h; view.dpr=dpr;
+  view.s=vs.w/320; view.w=320; view.h=vs.h/view.s;
+  cv.style.width=vs.w+'px'; cv.style.height=vs.h+'px';
+  cv.width=Math.round(vs.w*dpr); cv.height=Math.round(vs.h*dpr);
+  document.documentElement.style.setProperty('--app-w',vs.w+'px');
+  document.documentElement.style.setProperty('--app-h',vs.h+'px');
+  /* canvas resize resets context state; set smoothing once here,
+     not every frame ('high' filtering of the big atlases at 60fps
+     was costing frames) */
+  ctx.imageSmoothingEnabled=true;
+  try{ctx.imageSmoothingQuality='medium'}catch(e){}
+  bgCache={};
+  clampBug();
+}
+window.addEventListener('resize',resize);
+window.addEventListener('orientationchange',function(){setTimeout(resize,60);setTimeout(resize,350);});
+if(window.visualViewport)window.visualViewport.addEventListener('resize',resize);
+resize();
+/* standalone window settles after launch; re-check without churn
+   (resize() no-ops when nothing changed) */
+setTimeout(resize,120); setTimeout(resize,500);
+
+function pickTarget(){
+  bug.stuckT=0;
+  var mx=marginX(), my=marginY();
+  bug.target={x:mx+Math.random()*(320-2*mx),
+              y:my+Math.random()*Math.max(60,view.h-2*my)};
+}
+function angleLerp(a,b,t){
+  var d=(b-a)%(Math.PI*2);
+  if(d>Math.PI)d-=Math.PI*2; if(d<-Math.PI)d+=Math.PI*2;
+  return a+d*Math.min(1,t);
+}
+
+/* ---------- update ---------- */
+/* Fluid movement (his ask: faster, alive, never a little robot):
+   she is steered by velocity with natural acceleration, braking and
+   a limited turn rate, a slight organic sway while walking, body
+   bank into turns and a squash spring on every reaction. Leg and
+   antenna frames are crossfaded in draw() at display rate, leg phase
+   driven by distance actually travelled so they never skate.
+   Cruise ~46 u/s, food rush ~70 u/s (was 34/52), still slower as
+   she grows. Reactions answer on touch-down, not touch-up. */
+var lastTs=0;
+function steer(tx,ty,cruise,dt,arriveR,swayAmp){
+  var dx=tx-bug.x,dy=ty-bug.y,d=Math.hypot(dx,dy)||1;
+  var sp=cruise*Math.max(0.34,Math.min(1,d/(arriveR||70)));
+  var px=-dy/d,pz=dx/d,sw=Math.sin(bug.sway)*swayAmp*Math.min(1,d/90);
+  var dvx=dx/d*sp+px*sw, dvy=dy/d*sp+pz*sw;
+  var k=1-Math.exp(-dt*3.4);
+  bug.vx+=(dvx-bug.vx)*k; bug.vy+=(dvy-bug.vy)*k;
+  bug.x+=bug.vx*dt; bug.y+=bug.vy*dt;
+  return d;
+}
+function update(dt){
+  if(deskAnim>0)deskAnim=Math.max(0,deskAnim-dt*2.2);
+  if(state==='main'&&onCircuit()&&deskAnim<=0&&bug.mode==='idle'&&!crumbs.length){
+    shockTimer-=dt;
+    if(shockTimer<=0)startShock();
+  }
+  bug.t+=dt;
+  /* slow organic tempo: cruise speed, sway and antenna rate all
+     breathe on incommensurate periods, so no mechanical pattern
+     repeats (constant speed + constant sway read as robotic) */
+  bug.tempo+=dt*0.42;
+  bug.sway+=dt*(1.9+0.45*Math.sin(bug.tempo*0.7));
+  var ds=bug.sizeTarget-bug.size;
+  if(Math.abs(ds)>0.0008)bug.size+=ds*(1-Math.exp(-dt*3.4));
+  else bug.size=bug.sizeTarget;
+  if(bug.growthPulse>0)bug.growthPulse=Math.max(0,bug.growthPulse-dt*0.9);
+  if(bug.flinch>0)bug.flinch=Math.max(0,bug.flinch-dt*2.6);
+  /* squash spring: quick dip and one soft rebound (damping raised:
+     at 13 it rang for several visible pulses after each reaction) */
+  bug.squashV+=(-170*bug.squash-16.5*bug.squashV)*dt;
+  bug.squash=Math.max(-0.5,Math.min(0.5,bug.squash+bug.squashV*dt));
+  var prevX=bug.x,prevY=bug.y,prevAngle=bug.angle;
+  var moving=false;
+  /* one owner of movement at a time, in priority order: reaction /
+     eating, then food, then a clear sustained tilt, then the
+     autonomous wander. The drive vector is smoothed here at physics
+     rate; ownership changes only through the hysteresis band. */
+  var tiltFresh=tilt.fBeta!==null&&(performance.now()-tilt.at)<1200;
+  var tVecX=0,tVecY=0;
+  if(tiltFresh&&!tilt.calibPending){
+    var devB=tilt.fBeta-tilt.neutralBeta, devG=tilt.fGamma-tilt.neutralGamma;
+    if(state==='main'&&!tilt.owns&&
+       Math.abs(devB)<=TILT_DEAD_Y&&Math.abs(devG)<=TILT_DEAD_X){
+      /* posture drift inside the dead zone: neutral follows slowly,
+         so a gradual change of grip never starts pushing her */
+      var rc=1-Math.exp(-dt/6);
+      tilt.neutralBeta+=devB*rc; tilt.neutralGamma+=devG*rc;
+      devB=tilt.fBeta-tilt.neutralBeta; devG=tilt.fGamma-tilt.neutralGamma;
+    }
+    tVecX=tiltAxis(devG,TILT_DEAD_X);
+    tVecY=tiltAxis(devB,TILT_DEAD_Y);
+  }
+  var dk=1-Math.exp(-dt/TILT_DRIVE_TAU);
+  tilt.driveX+=(tVecX-tilt.driveX)*dk;
+  tilt.driveY+=(tVecY-tilt.driveY)*dk;
+  var driveMag=Math.hypot(tilt.driveX,tilt.driveY);
+  if(!tilt.owns&&driveMag>TILT_ENGAGE){tilt.owns=true;bug.target=null;}
+  else if(tilt.owns&&driveMag<TILT_RELEASE){
+    tilt.owns=false; bug.target=null;
+    if(bug.mode==='idle')bug.rest=0.6;
+  }
+
+  if(bug.mode==='eat'){
+    bug.wiggle=Math.sin(bug.t*20)*0.045;
+    bug.vx*=Math.exp(-dt*7); bug.vy*=Math.exp(-dt*7);
+    bug.x+=bug.vx*dt; bug.y+=bug.vy*dt;
+    if(eatCrumb)eatCrumb.scale=Math.max(0,eatCrumb.scale-dt*0.95);
+    if(bug.t>1.15){
+      var ci=crumbs.indexOf(eatCrumb);
+      if(ci>=0)crumbs.splice(ci,1);
+      eatCrumb=null; startReaction('relax'); bug.content++;
+      if(S.feed&&bug.sizeTarget<SIZE_MAX){
+        bug.sizeTarget=Math.min(SIZE_MAX,Math.round((bug.sizeTarget+SIZE_STEP)*100)/100);
+        S.size=bug.sizeTarget; saveSettings();
+        bug.growthPulse=1;
+      }
+      play('relax');
+    }
+  }else if(bug.mode==='tickle'||bug.mode==='ouch'||bug.mode==='shake'||bug.mode==='relax'||bug.mode==='shock'){
+    var dur=bug.mode==='relax'?1.35:(bug.mode==='shake'?0.95:(bug.mode==='shock'?SHOCK_DUR:(bug.mode==='ouch'?0.68:0.72)));
+    if(bug.mode==='shock'){
+      bug.wiggle=bug.t<0.85?Math.sin(bug.t*72)*0.055*Math.sin(Math.PI*Math.min(1,bug.t/0.85)):0;
+      if(bug.t<0.55){bug.x+=bug.vx*dt;bug.y+=bug.vy*dt;bug.vx*=Math.exp(-dt*5);bug.vy*=Math.exp(-dt*5);}
+    }else{
+      var fr=bug.mode==='relax'?8:30;
+      bug.wiggle=Math.sin(bug.t*fr)*(bug.mode==='relax'?0.045:0.2)*Math.pow(1-bug.t/dur,0.7);
+      bug.x+=bug.vx*dt; bug.y+=bug.vy*dt;
+      var damp=Math.exp(-dt*(bug.mode==='relax'?6:3.2));
+      bug.vx*=damp; bug.vy*=damp;
+    }
+    if(bug.t>dur){
+      var wasShock=bug.mode==='shock';
+      bug.mode='idle';bug.t=0;bug.wiggle=0;bug.rest=0.45+Math.random()*1.1;
+      if(wasShock){bug.rest=0.05;pickTarget();}
+    }
+  }else{
+    if(crumbs.length){
+      var c=crumbs[0];
+      steer(c.x,c.y+18+8*bug.size,70*sizeSpeed(),dt,52,1.8);
+      moving=true;
+      /* a crumb dropped in a corner her body cannot quite reach
+         must not leave her pushing the wall: after 2s stuck she
+         eats from as close as she got */
+      if(bug.speed<9)bug.stuckT+=dt; else bug.stuckT=Math.max(0,bug.stuckT-dt*2);
+      var crumbDist=Math.hypot(c.x-bug.x,c.y+9-bug.y);
+      if(crumbDist<30+13*bug.size||(bug.stuckT>2&&crumbDist<90)){
+        bug.mode='eat';bug.t=0;eatCrumb=c;bug.squashV-=1.4;bug.stuckT=0;play('eating');
+      }
+    }else if(tilt.owns){
+      var dn=driveMag>1?1/driveMag:1;
+      var dvx=tilt.driveX*dn*TILT_MAX_SPEED*sizeSpeed(),
+          dvy=tilt.driveY*dn*TILT_MAX_SPEED*sizeSpeed();
+      var kk=1-Math.exp(-dt*2.8);
+      bug.vx+=(dvx-bug.vx)*kk; bug.vy+=(dvy-bug.vy)*kk;
+      bug.x+=bug.vx*dt; bug.y+=bug.vy*dt; moving=true;
+    }else if(bug.target){
+      var cruise=46*sizeSpeed()*(1+0.15*Math.sin(bug.tempo)+0.07*Math.sin(bug.tempo*2.63+1.3));
+      var d=steer(bug.target.x,bug.target.y,cruise,dt,74,2.3);
+      moving=true;
+      /* unreachable target (wall margin at her current heading or
+         size): give up instead of trembling against the edge */
+      if(bug.speed<9)bug.stuckT+=dt; else bug.stuckT=Math.max(0,bug.stuckT-dt*2);
+      if(d<16&&bug.speed<34){
+        bug.stuckT=0;
+        /* mostly she roams on without the stop-start metronome:
+           chain the next target while still rolling, rest only
+           sometimes */
+        if(Math.random()<0.62)pickTarget();
+        else{bug.target=null;bug.rest=0.4+Math.random()*0.9;}
+      }
+      else if(bug.stuckT>1.1){bug.target=null;bug.rest=0.4;bug.stuckT=0;}
+    }else{
+      bug.vx*=Math.exp(-dt*4.5); bug.vy*=Math.exp(-dt*4.5);
+      bug.x+=bug.vx*dt; bug.y+=bug.vy*dt;
+      bug.rest-=dt;
+      if(bug.rest<=0){
+        if(Math.random()<0.15){startReaction('relax');play('relax');}
+        else pickTarget();
+      }
+    }
+  }
+  clampBug(dt);
+  bug.speed=Math.hypot(bug.x-prevX,bug.y-prevY)/Math.max(dt,0.001);
+  /* Heading follows her velocity (not raw displacement, which the
+     wall margin can contaminate) with a hard turn-rate cap
+     (3.4 rad/s) on top of the exponential approach, and only while
+     she is really travelling (>9 u/s; pinned in a corner the wall
+     bleeds velocity to zero and the body angle freezes calmly).
+     The body angle can never oscillate frame by frame from sensor
+     noise. Bank leans into the (now bounded) turn. */
+  var velMag=Math.hypot(bug.vx,bug.vy);
+  if(velMag>9&&bug.mode!=='eat'){
+    var heading=Math.atan2(bug.vx,-bug.vy);
+    var hd=((heading-bug.angle+Math.PI*3)%(Math.PI*2))-Math.PI;
+    var hStep=hd*(1-Math.exp(-dt*4.2));
+    var hMax=3.2*dt;
+    bug.angle+=Math.max(-hMax,Math.min(hMax,hStep));
+  }
+  var turnRate=dt>0?(((bug.angle-prevAngle+Math.PI*3)%(Math.PI*2))-Math.PI)/dt:0;
+  bug.bank+=(Math.max(-1,Math.min(1,turnRate*0.32))-bug.bank)*(1-Math.exp(-dt*7));
+  /* legs: phase by distance (one 49-frame cycle per ~38 units),
+     churn in place while struggling, settle to the rest frame */
+  var dist=Math.hypot(bug.x-prevX,bug.y-prevY);
+  bug.bob+=dist*0.5;
+  var churn=0;
+  if(bug.mode==='shock'&&bug.t<0.95)churn=86;
+  else if(bug.mode==='tickle'||bug.mode==='ouch'||bug.mode==='shake')churn=44;
+  else if(bug.mode==='eat')churn=30;
+  if(dist>0.01){
+    bug.legPhase=(bug.legPhase+dist*49/38)%49;
+    /* creeping or pinned: legs settle to the rest pose instead of
+       freezing mid-cycle spread rigid (visible in his recording) */
+    if(bug.speed>7)bug.legRest=Math.max(0,bug.legRest-dt*9);
+    else if(!churn)bug.legRest=Math.min(1,bug.legRest+dt*3.2);
+  }
+  else if(churn){
+    bug.legPhase=(bug.legPhase+dt*churn)%49;
+    bug.legRest=Math.max(0,bug.legRest-dt*9);
+  }else{
+    bug.legRest=Math.min(1,bug.legRest+dt*3.2);
+  }
+  var antRate=(bug.mode==='shock'?105:(churn?58:(moving?24+bug.speed*0.4:15))*(1+0.16*Math.sin(bug.tempo*1.71+0.6)))+bug.flinch*70;
+  bug.antFrame=(bug.antFrame+dt*antRate)%125;
+  setWalking(moving&&state==='main'&&bug.speed>7,Math.min(1,bug.speed/52));
+}
+
+/* ---------- draw ---------- */
+/* Backgrounds are pre-rendered once per image/size (a full-res phone
+   screenshot redrawn every frame would stutter). A picture chosen from
+   Photos — his own home-screen screenshot — covers the WHOLE screen,
+   undistorted, so she walks on top of it. The original 320x480 art is
+   shown whole, never cropped, with a blurred extension on taller phones. */
+var bgCache={};
+function bgCanvas(im,custom){
+  /* cache at the exact physical scale (design unit -> glass pixel):
+     at the old fixed 2x the 1170px-wide screen stretched a 640px
+     cache, another layer of the home-screen blur */
+  var SS=Math.min(view.dpr*view.s,3.66);
+  var key=(custom?'c':'o')+'|'+im.src+'|'+Math.round(view.h)+'|'+SS.toFixed(2);
+  if(bgCache[key])return bgCache[key];
+  var c=document.createElement('canvas');
+  c.width=320*SS; c.height=Math.max(480,Math.round(view.h))*SS;
+  var g=c.getContext('2d'); g.scale(SS,SS);
+  var H=c.height/SS, iw=im.naturalWidth, ih=im.naturalHeight;
+  if(custom){
+    var sc=Math.max(320/iw,H/ih), w=iw*sc, h=ih*sc;
+    g.drawImage(im,(320-w)/2,(H-h)/2,w,h);
+  }else{
+    if(H>492){
+      var bs=Math.max(320/iw,H/ih), bw=iw*bs, bh=ih*bs;
+      try{g.filter='blur(14px) brightness(.62)'}catch(e){}
+      g.drawImage(im,(320-bw)/2-16,(H-bh)/2-16,bw+32,bh+32);
+      try{g.filter='none'}catch(e){}
+    }
+    var dh=Math.min(H,480), dw=dh*320/480;
+    if(H<=492){dw=320;dh=H;}
+    g.drawImage(im,(320-dw)/2,(H-dh)/2,dw,dh);
+  }
+  bgCache[key]=c; return c;
+}
+function drawCover(im,dx,custom){
+  if(!im||!im.naturalWidth)return;
+  ctx.drawImage(bgCanvas(im,custom),dx||0,0,320,view.h);
+}
+/* The board picture is already composed at the 16e's screen ratio, so it
+   covers the whole screen undistorted (custom:true = cover-crop path),
+   exactly like a photo chosen from Photos. */
+/* Every background now fills the tall screen undistorted: the inside
+   of the 16e, his own home-screen screenshot, and the stock home
+   screen extended to the 16e ratio (stock_tall: icon rows spread on
+   the original black, dock at the bottom). */
+function curBg(){ return deskOn?{im:customBg||IMG.inside,custom:true}
+                             :{im:customStart||IMG.stock,custom:true}; }
+function otherBg(){ return deskOn?{im:customStart||IMG.stock,custom:true}
+                               :{im:customBg||IMG.inside,custom:true}; }
+function smoothstep(a,b,x){
+  var f=Math.max(0,Math.min(1,(x-a)/(b-a)));
+  return f*f*(3-2*f);
+}
+/* The real arc column from the Classic video, composited additively
+   (lighter) so its violet halo tints the board around it, anchored
+   with the filmed landing point on her body and the top running off
+   the top of the screen, mirrored at random per zap. Frames play at
+   the filmed 12fps with a short crossfade; the column thickens and
+   whitens toward the end exactly as filmed, then the smoke bursts
+   under it while it is still visible. */
+function drawBoltFrame(idx,alpha){
+  var im=IMG.bolt, tw=im.naturalWidth/5, th=im.naturalHeight/2;
+  var sx=(idx%5)*tw, sy=Math.floor(idx/5)*th;
+  var destH=(bug.ry+50)/0.904;
+  var destW=170*Math.max(0.7,Math.min(1,destH/560));
+  var destX=bug.rx-destW*(70/144), destY=-50;
+  ctx.globalAlpha=alpha;
+  if(zapMirror){
+    ctx.save(); ctx.translate(2*bug.rx,0); ctx.scale(-1,1);
+    ctx.drawImage(im,sx,sy,tw,th,destX,destY,destW,destH);
+    ctx.restore();
+  }else{
+    ctx.drawImage(im,sx,sy,tw,th,destX,destY,destW,destH);
+  }
+  ctx.globalAlpha=1;
+}
+function drawBolt(){
+  if(bug.t>BOLT_END||!IMG.bolt.naturalWidth)return;
+  var env=smoothstep(0,0.045,bug.t)*(1-smoothstep(0.82,BOLT_END,bug.t));
+  if(env<=0.003)return;
+  var phase=Math.min(9.999,bug.t*12);
+  var i0=Math.floor(phase), frac=phase-i0;
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  drawBoltFrame(i0,env);
+  if(frac>0.45&&i0<9)drawBoltFrame(i0+1,env*(frac-0.45)/0.55*0.6);
+  ctx.restore();
+}
+/* One smoke tile (6x5 atlas of the real cloud sequence) stretched
+   over the whole screen. Source rect inset 2px against atlas seams. */
+function drawSmokeTile(g,idx,alpha){
+  var im=IMG.smoke, tw=im.naturalWidth/6, th=im.naturalHeight/5;
+  var sx=(idx%6)*tw+2, sy=Math.floor(idx/6)*th+2;
+  g.globalAlpha=alpha;
+  g.drawImage(im,sx,sy,tw-4,th-4,0,0,320,view.h);
+  g.globalAlpha=1;
+}
+/* Overall smoke opacity: bursts in under the bolt, then the filmed
+   frames carry their own density and bottom-up dissipation. */
+function smokeAlpha(t){
+  if(t<SMOKE_BORN)return 0;
+  return smoothstep(SMOKE_BORN,SMOKE_FULL,t)*(1-smoothstep(SHOCK_DUR-0.14,SHOCK_DUR,t));
+}
+function drawSmoke(){
+  var t=bug.t, alpha=smokeAlpha(t);
+  if(alpha<=0.003)return;
+  /* filmed sequence at 8fps from the whiteout frame (t=0.95) */
+  var phase=Math.max(0,Math.min(25.999,(t-0.95)*8));
+  var i0=Math.floor(phase), frac=phase-i0;
+  if(t>=SMOKE_FULL||!IMG.smoke.naturalWidth){
+    if(IMG.smoke.naturalWidth){
+      drawSmokeTile(ctx,i0,alpha);
+      if(frac>0.15&&i0<25)drawSmokeTile(ctx,i0+1,alpha*(frac-0.15)/0.85);
+    }else{
+      /* texture still loading: dense blue-white fill, never no smoke */
+      ctx.globalAlpha=alpha;
+      ctx.fillStyle='rgb(232,237,252)';
+      ctx.fillRect(0,0,320,view.h);
+      ctx.globalAlpha=1;
+    }
+    return;
+  }
+  /* Birth: the whiteout cloud bursts from under her and fills the
+     screen in ~0.2s, edge billowing irregularly (blob mask), bolt
+     still on top of it. */
+  var layer=getSmokeLayer(), g=layer.getContext('2d'), SS=2;
+  g.setTransform(SS,0,0,SS,0,0);
+  g.globalCompositeOperation='source-over';
+  g.globalAlpha=1;
+  g.clearRect(0,0,320,view.h);
+  drawSmokeTile(g,0,1);
+  var mg=smokeMask.getContext('2d');
+  mg.setTransform(SS,0,0,SS,0,0);
+  mg.globalCompositeOperation='source-over';
+  mg.globalAlpha=1;
+  mg.clearRect(0,0,320,view.h);
+  var blob=function(x,y,r,a){
+    var bg=mg.createRadialGradient(x,y,0,x,y,r);
+    bg.addColorStop(0,'rgba(0,0,0,'+a+')');
+    bg.addColorStop(0.55,'rgba(0,0,0,'+(a*0.94)+')');
+    bg.addColorStop(1,'rgba(0,0,0,0)');
+    mg.fillStyle=bg;
+    mg.beginPath(); mg.arc(x,y,r,0,Math.PI*2); mg.fill();
+  };
+  var prog=smoothstep(SMOKE_BORN,SMOKE_FULL,t);
+  var far=Math.max(
+    Math.hypot(bug.rx,bug.ry),Math.hypot(320-bug.rx,bug.ry),
+    Math.hypot(bug.rx,view.h-bug.ry),Math.hypot(320-bug.rx,view.h-bug.ry));
+  var R=24+(far+80)*Math.pow(prog,1.1);
+  var cx=bug.rx, cy=bug.ry-60*prog; /* plume rises as it expands */
+  blob(cx,cy,R*0.68,1);
+  for(var i=0;i<smokeBlobs.length;i++){
+    var b=smokeBlobs[i];
+    blob(cx+Math.cos(b.ang)*R*b.dist,
+         cy+Math.sin(b.ang)*R*b.dist*1.18,
+         R*b.r*0.85,0.85);
+  }
+  g.globalCompositeOperation='destination-in';
+  g.drawImage(smokeMask,0,0,320,view.h);
+  g.globalCompositeOperation='source-over';
+  ctx.globalAlpha=alpha;
+  ctx.drawImage(layer,0,0,320,view.h);
+  ctx.globalAlpha=1;
+}
+function drawShockOverlay(){
+  if(bug.mode!=='shock')return;
+  /* luminous burst under her as the smoke is born */
+  if(bug.t>SMOKE_BORN-0.12&&bug.t<SMOKE_FULL+0.25){
+    var bp=smoothstep(SMOKE_BORN-0.12,SMOKE_BORN+0.1,bug.t)*
+           (1-smoothstep(SMOKE_FULL,SMOKE_FULL+0.25,bug.t));
+    var bg=ctx.createRadialGradient(bug.rx,bug.ry,4,bug.rx,bug.ry,190);
+    bg.addColorStop(0,'rgba(240,246,255,'+(0.85*bp)+')');
+    bg.addColorStop(0.45,'rgba(205,220,255,'+(0.45*bp)+')');
+    bg.addColorStop(1,'rgba(190,205,255,0)');
+    ctx.fillStyle=bg;ctx.fillRect(0,0,320,view.h);
+  }
+  drawSmoke();
+  drawBolt(); /* bolt stays visible over the bursting smoke, as filmed */
+}
+/* Crossfaded sprite frames: the original leg cycle (002..050) and
+   antenna cycle (001..125) are blended between neighbouring frames
+   at display rate, so the walk reads continuous instead of stepped.
+   Same original artwork, no redrawn frames. */
+function drawLegFrame(frame,side,alpha){
+  var lf=((frame%50)+50)%50;
+  ctx.globalAlpha=alpha;
+  if(side===0)ctx.drawImage(IMG.legs,(lf%10)*210,Math.floor(lf/10)*420,210,420,0,102,70,140);
+  else ctx.drawImage(IMG.legs,((50+lf)%10)*210,Math.floor((50+lf)/10)*420,210,420,115,102,70,140);
+  ctx.globalAlpha=1;
+}
+function drawAntennaFrame(frame,alpha){
+  /* sheet repacked 10 columns wide (5100x4290): the old 5-column
+     sheet was 8250px tall, over the iOS 8192 texture limit, so
+     Safari downscaled the whole atlas — blurry head/antennae and a
+     slow path. Same 125 original frames, pixel-identical tiles. */
+  var af=((frame%125)+125)%125;
+  ctx.globalAlpha=alpha;
+  ctx.drawImage(IMG.antenna,(af%10)*510,Math.floor(af/10)*330,510,330,10,27,170,110);
+  ctx.globalAlpha=1;
+}
+/* soft shadow pre-rendered once (Bug_Shadow.png ships fully
+   transparent): a fresh radial gradient every frame was pure
+   per-frame cost */
+var shadowSprite=null;
+function getShadow(){
+  if(shadowSprite)return shadowSprite;
+  var c=document.createElement('canvas'); c.width=210; c.height=210;
+  var g=c.getContext('2d');
+  var grd=g.createRadialGradient(105,105,10,105,105,105);
+  grd.addColorStop(0,'rgba(0,0,0,.34)'); grd.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=grd; g.fillRect(0,0,210,210);
+  shadowSprite=c; return c;
+}
+function draw(){
+  ctx.setTransform(view.dpr*view.s,0,0,view.dpr*view.s,0,0);
+  if(deskAnim>0){
+    var de=deskAnim*deskAnim*(3-2*deskAnim);
+    var off=(1-de)*320*deskDir, ob=otherBg(), cb=curBg();
+    drawCover(ob.im,off-320*deskDir,ob.custom);
+    drawCover(cb.im,off,cb.custom);
+  }else{ var b=curBg(); drawCover(b.im,0,b.custom); }
+
+  if(IMG.crumb.naturalWidth){
+    var nowMs=performance.now();
+    for(var ci=0;ci<crumbs.length;ci++){
+      var c=crumbs[ci];
+      var pop=c.born?Math.min(1,(nowMs-c.born)/160):1;
+      var ease=1-Math.pow(1-pop,3), w=20*c.scale*(0.4+0.6*ease),h=32*c.scale*(0.4+0.6*ease);
+      ctx.drawImage(IMG.crumb,c.x-w/2,c.y-h/2,w,h);
+    }
+  }
+
+  /* Bug assembled in the ORIGINAL container coordinates and layer order
+     read from the app binary (188x300 BugTop view): BugLeft centre
+     (35,172) and BugRight centre (150,172), both 70x140, then the shell
+     (BugOver/BugOverCute, centre (95,152) 188x275 — Nice Bug only swaps
+     which shell is opaque), then BugAntenna centre (95,82) 170x110 LAST,
+     on top, in BOTH modes. The antenna artwork includes her head, and
+     the front legs connect to that head: drawing it under the shell, or
+     omitting it in Nice Bug mode, left a front leg floating loose beside
+     the ladybug's small head. Both leg sides use the SAME frame, as in
+     the original animation arrays (002..050). */
+  /* Uniform BugSize scale (original CATransform3DScale(BugSize,BugSize,1)):
+     legs, shell, head and antennae grow together, never detach. */
+  var pulse=1+0.03*bug.growthPulse*Math.sin(bug.growthPulse*Math.PI);
+  var base=0.66*bug.size*pulse;
+  var shocking=bug.mode==='shock'&&bug.t<0.9;
+  var bobY=Math.sin(bug.rleg/49*Math.PI*4)*0.45*Math.min(1,bug.speed/40);
+  var eatBob=bug.mode==='eat'?Math.sin(bug.t*18)*2.4:0;
+  ctx.save();
+  ctx.translate(bug.rx+(shocking?(Math.random()-0.5)*3.4:0)+Math.sin(bug.rangle)*(bobY+eatBob),
+                bug.ry+(shocking?(Math.random()-0.5)*3.4:0)-Math.cos(bug.rangle)*(bobY+eatBob));
+  ctx.rotate(bug.rangle+bug.rwiggle+bug.bank*0.04);
+  ctx.scale(base*(1+bug.rsquash*0.16),base*(1-bug.rsquash*0.13));
+  ctx.translate(-95,-152);
+  ctx.save(); ctx.translate(95,185); ctx.scale(0.72,1); ctx.translate(-95,-185);
+  ctx.drawImage(getShadow(),-10,80,210,210); ctx.restore();
+  if(IMG.legs.naturalWidth){
+    var lp=bug.rleg, l0=1+(Math.floor(lp)%49), l1=1+((Math.floor(lp)+1)%49);
+    var lf2=lp-Math.floor(lp); lf2=lf2*lf2*(3-2*lf2);
+    var walkA=1-bug.legRest;
+    if(walkA>0.01){
+      if(lf2>0.02){drawLegFrame(l1,0,walkA); drawLegFrame(l1,1,walkA);}
+      drawLegFrame(l0,0,walkA*(1-lf2)); drawLegFrame(l0,1,walkA*(1-lf2));
+    }
+    if(bug.legRest>0.01){drawLegFrame(0,0,bug.legRest); drawLegFrame(0,1,bug.legRest);}
+  }
+  var shell=S.cute?IMG.shellCute:IMG.shell;
+  if(shell.naturalWidth)ctx.drawImage(shell,1,14.5,188,275);
+  if(IMG.antenna.naturalWidth){
+    var ap=bug.rant, a0=Math.floor(ap)%125, a1=(a0+1)%125;
+    var af2=ap-Math.floor(ap); af2=af2*af2*(3-2*af2);
+    if(af2>0.02)drawAntennaFrame(a1,1);
+    drawAntennaFrame(a0,1-af2);
+  }
+  ctx.restore();
+  drawShockOverlay();
+}
+/* One update per display frame with the REAL elapsed dt. The old
+   fixed 60Hz physics + render interpolation was the residual
+   travadinha on his 16e: on a 60Hz screen the accumulator phase
+   drifts against rAF, so the interpolation factor jumped around
+   frame to frame and her rendered position advanced in uneven
+   steps even though the physics was smooth. Every rate in
+   update() is already frame-rate independent (1-exp(-dt*k),
+   distance-driven legs), so variable dt is exact here. dt is
+   clamped at 50ms so a hitch never teleports her, and positions
+   are never rounded. */
+function loop(ts){
+  requestAnimationFrame(loop);
+  var dt=lastTs?Math.min(0.05,Math.max(0.001,(ts-lastTs)/1000)):1/60;
+  lastTs=ts;
+  /* she only lives in the game: wandering behind the welcome/menu
+     meant she could enter pinned at an edge and sit there (his
+     recording). Frozen behind overlays, she resumes where she was. */
+  if(state==='main')update(dt);
+  bug.rx=bug.x; bug.ry=bug.y; bug.rangle=bug.angle;
+  bug.rleg=bug.legPhase; bug.rant=bug.antFrame;
+  bug.rwiggle=bug.wiggle; bug.rsquash=bug.squash;
+  draw();
+}
+requestAnimationFrame(loop);
+
+/* ---------- overlays / flow ---------- */
+function show(id,flip){
+  if(id!=='splash')$('splash').classList.remove('on');
+  ['welcome','menu','instructions'].forEach(function(k){
+    var el=$(k);
+    el.classList.remove('flipInL','flipInR','flipOutL','flipOutR','fadeIn');
+    if(k===id){
+      el.classList.add('on');
+      if(flip==='inL')el.classList.add('flipInL');
+      if(flip==='inR')el.classList.add('flipInR');
+      if(flip==='fade')el.classList.add('fadeIn');
+    }else if(flip==='outR'&&el.classList.contains('on')){
+      /* stays visible flipping away over the live screen, then hides */
+      el.classList.add('flipOutR');
+      setTimeout(function(){el.classList.remove('on','flipOutR')},1020);
+    }else if(flip==='outL'&&el.classList.contains('on')){
+      el.classList.add('flipOutL');
+      setTimeout(function(){el.classList.remove('on','flipOutL')},1020);
+    }else{
+      el.classList.remove('on');
+    }
+  });
+  state=id||'main';
+  cv.style.visibility=(state==='splash'||state==='welcome')?'hidden':'visible';
+  if(state!=='main'){setWalking(false);cancelShock();}
+}
+var motionAsked=false;
+function askMotion(){
+  if(motionAsked)return; motionAsked=true;
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission)
+      DeviceOrientationEvent.requestPermission().catch(function(){});
+  }catch(e){}
+  try{
+    if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission)
+      DeviceMotionEvent.requestPermission().catch(function(){});
+  }catch(e){}
+}
+function openMenu(){
+  if(state!=='main')return;
+  initAudio(); syncMenu(); show('menu','inL'); play('menu');
+}
+/* Start flow from the original IPA: Default.png is the launch image
+   iOS showed on tap; welcomeiBug.png (ladybug, HOTTRIX, terms and
+   the THANK YOU button, introView in the binary) is the start screen
+   he remembered; from there the menu opens (FirstLoad flip), and OK
+   enters the game. Splash advances on its own or on tap; welcome
+   advances on tap (THANK YOU), never trapping him. */
+function goWelcome(){
+  if(state!=='splash')return;
+  show('welcome','fade');
+}
+$('splash').addEventListener('click',function(){initAudio();goWelcome()});
+$('welcomeOk').addEventListener('click',function(){
+  initAudio(); askMotion(); syncMenu(); show('menu','inL'); play('menu');
+});
+/* OK is the real first tap: unlocks audio and asks motion permission once */
+$('menuOk').addEventListener('click',function(){
+  initAudio(); askMotion(); saveSettings(); show(null,'outR');
+  bug.target=null; bug.stuckT=0; bug.rest=0.25; /* starts walking at once */
+  startTiltCalibration(); /* how he holds it now = straight */
+});
+$('menuInstr').addEventListener('click',function(){show('instructions','inL')});
+$('instrBack').addEventListener('click',function(){show('menu','inR')});
+$('resetBtn').addEventListener('click',function(){
+  customStart=null;customBg=null;idbDel('start');idbDel('bg');bgCache={};
+  S.cute=true;S.sound=true;S.swipe=true;S.feed=true;S.size=1;
+  bug.size=1;bug.sizeTarget=1;bug.growthPulse=0;
+  crumbs.length=0;eatCrumb=null;
+  saveSettings();syncMenu();refreshThumbs();
+});
+
+/* ---------- menu controls ---------- */
+function paintSwitch(el,on){
+  el.className='switch'+(on?' on':'');
+  el.innerHTML='<span class="lab">'+(on?'ON':'OFF')+'</span><span class="knob"></span>';
+}
+function syncMenu(){
+  paintSwitch($('swCute'),S.cute);
+  paintSwitch($('swFeed'),S.feed);
+  paintSwitch($('swSound'),S.sound);
+  paintSwitch($('swSwipe'),S.swipe);
+}
+$('swCute').addEventListener('click',function(){initAudio();S.cute=!S.cute;paintSwitch(this,S.cute);saveSettings()});
+/* Calories = feeding on/off. Original switchHit: turning feeding off
+   writes BugSize=1.0 back to iBugSizeKey, so she shrinks to normal. */
+$('swFeed').addEventListener('click',function(){
+  initAudio(); S.feed=!S.feed; paintSwitch(this,S.feed);
+  if(!S.feed){bug.sizeTarget=1;S.size=1;crumbs.length=0;eatCrumb=null;}
+  saveSettings();
+});
+$('swSound').addEventListener('click',function(){
+  initAudio();
+  S.sound=!S.sound;paintSwitch(this,S.sound);saveSettings();
+  if(!S.sound)stopAllAudio(); else play('menu');
+});
+$('swSwipe').addEventListener('click',function(){initAudio();S.swipe=!S.swipe;paintSwitch(this,S.swipe);saveSettings()});
+syncMenu();
+
+/* Start = his home-screen screenshot, Background = the swipe-side picture.
+   Stored only in this device's IndexedDB — never in the published package. */
+function bindPhoto(inputId,which){
+  var inp=$(inputId);
+  inp.addEventListener('change',function(){
+    var f=inp.files&&inp.files[0]; inp.value='';
+    if(!f)return;
+    idbSet(which,f);
+    blobToImg(f,function(i){
+      if(which==='start')customStart=i; else customBg=i;
+      bgCache={}; refreshThumbs();
+    });
+  });
+}
+bindPhoto('fileStart','start');
+bindPhoto('fileBg','bg');
+
+/* ---------- touch on main ---------- */
+var ptr=null;
+function toDesign(e){
+  /* relative to the canvas box, not the raw viewport: in standalone
+     iOS can shift the page under the translucent status bar */
+  var r=cv.getBoundingClientRect();
+  return{x:(e.clientX-r.left)/view.s,y:(e.clientY-r.top)/view.s};
+}
+app.addEventListener('pointerdown',function(e){
+  if(state!=='main')return;
+  initAudio();
+  var p=toDesign(e);
+  ptr={x:p.x,y:p.y,t:performance.now(),
+       onBug:Math.hypot(p.x-bug.x,p.y-bug.y)<64+30*(bug.size-1),
+       moved:false,ouched:false,tickled:false};
+  /* she answers the finger at once: flinch + squash on touch-down,
+     tickle starts immediately (dragging still turns it into ouch) */
+  if(ptr.onBug&&bug.mode!=='shock'){
+    bug.flinch=1; bug.squashV-=1.7;
+    if(!onCircuit()&&(bug.mode==='idle'||bug.mode==='relax')){
+      startReaction('tickle'); play('tickle'); ptr.tickled=true;
+    }
+  }
+});
+app.addEventListener('pointermove',function(e){
+  if(state!=='main'||!ptr)return;
+  var p=toDesign(e);
+  if(Math.hypot(p.x-ptr.x,p.y-ptr.y)>10)ptr.moved=true;
+  if(ptr.onBug&&ptr.moved&&!ptr.ouched&&bug.mode!=='shock'){
+    ptr.ouched=true;
+    startReaction('ouch');
+    var dx=bug.x-p.x,dy=bug.y-p.y,d=Math.hypot(dx,dy)||1;
+    bug.vx=dx/d*190*sizeSpeed();bug.vy=dy/d*190*sizeSpeed();
+    bug.angle=angleLerp(bug.angle,Math.atan2(dx,-dy),1);
+    play('ouch');
+  }
+});
+/* Hidden menu: ONLY 4 very fast taps in the bottom-right corner zone
+   (right 18% of width x bottom 9% of height, the zone marked for him)
+   open it. 1-3 taps there behave normally (food/tickle); a tap outside
+   the zone or a gap over MENU_TAP_GAP_MS resets the count. Raise
+   MENU_TAPS here if feeding in the corner gets in the way. */
+var MENU_TAPS=4, MENU_TAP_GAP_MS=350, menuTapCount=0, menuTapAt=0;
+function cornerTap(p){
+  var inZone=p.x>=320*0.82&&p.y>=view.h*0.91;
+  var now=performance.now();
+  if(!inZone){menuTapCount=0;return false;}
+  menuTapCount=(now-menuTapAt<=MENU_TAP_GAP_MS)?menuTapCount+1:1;
+  menuTapAt=now;
+  if(menuTapCount>=MENU_TAPS){menuTapCount=0;return true;}
+  return false;
+}
+app.addEventListener('pointerup',function(e){
+  if(state!=='main'||!ptr)return;
+  var p=toDesign(e), dx=p.x-ptr.x, dy=p.y-ptr.y;
+  var wasBug=ptr.onBug, wasMoved=ptr.moved, wasOuch=ptr.ouched, wasTickled=ptr.tickled;
+  ptr=null;
+  if(!wasMoved&&!wasOuch&&cornerTap(p)){openMenu();return;}
+  /* swipe to the inside-of-the-phone board picture (and back) */
+  if(S.swipe&&Math.abs(dx)>48&&Math.abs(dx)>Math.abs(dy)*1.35){menuTapCount=0;
+    deskDir=dx<0?1:-1; deskOn=!deskOn; deskAnim=1;
+    if(onCircuit())shockTimer=1.1; else cancelShock();
+    play('feed'); return;
+  }
+  if(bug.mode==='shock')return; /* wait out the smoke; swipe/menu cancel */
+  if(wasMoved||wasOuch)return;
+  if(wasBug){
+    if(onCircuit())startShock();
+    else if(!wasTickled){startReaction('tickle');play('tickle');}
+    return;
+  }
+  /* tap anywhere for Food (original FeedCount caps at 19 crumbs) */
+  var nowMs=performance.now();
+  if(crumbs.length<19&&nowMs-(app._lastCrumb||0)>220){
+    app._lastCrumb=nowMs;
+    bug.target=null; /* food takes ownership cleanly */
+    crumbs.push({x:Math.max(16,Math.min(304,p.x)),
+                 y:Math.max(22,Math.min(view.h-22,p.y)),scale:1,born:performance.now()});
+    play('feed');
+  }
+});
+app.addEventListener('pointercancel',function(){ptr=null});
+document.addEventListener('contextmenu',function(e){e.preventDefault()});
+document.addEventListener('visibilitychange',function(){
+  if(document.hidden){stopAllAudio();cancelShock();}
+});
+
+/* ---------- tilt + shake ---------- */
+window.addEventListener('deviceorientation',function(e){
+  onOrientation(e.beta,e.gamma);
+});
+var lastAcc=null,shakeHits=[],shakeCool=0;
+window.addEventListener('devicemotion',function(e){
+  var a=e.accelerationIncludingGravity;
+  if(!a||a.x===null)return;
+  if(lastAcc){
+    var jerk=Math.hypot(a.x-lastAcc.x,a.y-lastAcc.y,a.z-lastAcc.z);
+    var now=performance.now();
+    if(jerk>17&&now>shakeCool){
+      shakeHits=shakeHits.filter(function(t){return now-t<1100});
+      shakeHits.push(now);
+      if(shakeHits.length>=3&&state==='main'){
+        shakeHits=[];shakeCool=now+2600;
+        if(onCircuit()){
+          startShock((Math.random()-0.5)*150,(Math.random()-0.5)*150);
+        }else if(bug.mode!=='shock'){
+          startReaction('shake');
+          bug.vx=(Math.random()-0.5)*260*sizeSpeed();
+          bug.vy=(Math.random()-0.5)*260*sizeSpeed();
+          play('ouch');
+        }
+      }
+    }
+  }
+  lastAcc={x:a.x,y:a.y,z:a.z};
+});
+
+/* GitHub Pages package only */
+if(location.hostname.indexOf('github.io')>-1&&'serviceWorker' in navigator){
+  navigator.serviceWorker.register('sw.js').catch(function(){});
+}
+syncMenu(); cv.style.visibility='hidden';
+setTimeout(goWelcome,900);
+window.__ibug={bug:bug,crumbs:crumbs,settings:S,
+  get state(){return state},get deskOn(){return deskOn},get deskAnim(){return deskAnim},
+  get onCircuit(){return onCircuit()},
+  get size(){return bug.size},get sizeTarget(){return bug.sizeTarget},
+  get shockT(){return bug.mode==='shock'?bug.t:-1},
+  get smokeAlpha(){return bug.mode==='shock'?smokeAlpha(bug.t):0},
+  get hasStartPhoto(){return !!customStart},get hasBgPhoto(){return !!customBg},
+  openMenu:openMenu,show:show,startShock:startShock,cornerTap:cornerTap,goWelcome:goWelcome,
+  tilt:tilt,onOrientation:onOrientation,startTiltCalibration:startTiltCalibration,
+  view:view,standalone:STANDALONE,resize:resize,
+  get menuTapCount(){return menuTapCount},MENU_TAPS:MENU_TAPS,MENU_TAP_GAP_MS:MENU_TAP_GAP_MS};
+})();
+</script>
+</body>
+</html>
