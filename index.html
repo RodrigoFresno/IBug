@@ -440,8 +440,10 @@ function setWalking(on,level){
 function stopAllAudio(){ stopCur(); stopShockSound(); if(walkGain&&AC)walkGain.gain.setTargetAtTime(0,AC.currentTime,0.05); }
 
 /* Electric zap on the inside board picture, in the iBug Classic video
-   format: a thick violet arc column drops from the top of the screen
-   onto the bug, white-blue smoke bursts under it and fills the whole
+   format: a thick violet arc column jumps from a part of the circuit
+   onto the bug (v19, his test: not from above any more — the shock
+   only exists in there, so it is born in there), white-blue smoke
+   bursts under it and fills the whole
    screen, then dissipates with the bug alive again. The App Store IPA has no zap
    trigger and none of its seven .caf sounds is a zap (the video's own
    description says zapping/grabbing were not allowed into the store),
@@ -524,6 +526,41 @@ var shockTimer=1.1; // seconds until the next zap while on the board
 var SHOCK_DUR=3.25, BOLT_END=0.78, SMOKE_BORN=0.52, SMOKE_FULL=0.86,
     BURNT_IN=1.55, SHRINK_AT=1.78, BURNT_OUT=2.95, SHRINK_KEEP=0.45;
 var smokePuffs=[], boltSeed=0;
+/* v19 (his test): the bolt no longer comes from above. It is born
+   on some part of the circuit itself — chip, connector, battery
+   edge, Taptic, speaker, a screw — any part in there, picked at
+   random each zap, and jumps from there onto her. Points are
+   fractions of the inside picture (logic-board strip on the left,
+   battery on the right, Taptic/speaker at the bottom), measured
+   on inside16e.webp, so they land on real hardware at any size. */
+var BOLT_SOURCES=[
+  {n:'placa-topo',x:0.300,y:0.035},{n:'chip-topo',x:0.140,y:0.045},
+  {n:'camera',x:0.900,y:0.145},{n:'blindagem',x:0.085,y:0.185},
+  {n:'bateria-canto',x:0.335,y:0.175},{n:'bateria-topo',x:0.600,y:0.168},
+  {n:'placa',x:0.130,y:0.300},{n:'conector',x:0.080,y:0.345},
+  {n:'chip',x:0.165,y:0.445},{n:'bateria-lado',x:0.962,y:0.460},
+  {n:'conector-prata',x:0.200,y:0.555},{n:'parafuso',x:0.075,y:0.600},
+  {n:'conector-baixo-placa',x:0.150,y:0.625},{n:'parafuso-2',x:0.240,y:0.660},
+  {n:'chip-baixo',x:0.155,y:0.735},{n:'bateria-baixo',x:0.620,y:0.845},
+  {n:'taptic',x:0.165,y:0.875},{n:'alto-falante',x:0.750,y:0.915},
+  {n:'conector-inferior',x:0.500,y:0.952},{n:'parafuso-inferior',x:0.895,y:0.885}
+];
+var boltSrc=null, boltSrcName='';
+function pickBoltSource(){
+  /* any part of the circuit, but far enough from her that the
+     arc reads as a jump across the board, never a stub on top
+     of her; if she is gigantona covering most of the screen,
+     the farthest part wins */
+  var far=[],best=null,bestD=-1;
+  for(var i=0;i<BOLT_SOURCES.length;i++){
+    var s=BOLT_SOURCES[i], sx=s.x*320, sy=s.y*view.h;
+    var d=Math.hypot(sx-bug.x,sy-bug.y);
+    if(d>bestD){bestD=d;best={x:sx,y:sy,n:s.n};}
+    if(d>=150)far.push({x:sx,y:sy,n:s.n});
+  }
+  var pick=far.length?far[(Math.random()*far.length)|0]:best;
+  boltSrc={x:pick.x,y:pick.y}; boltSrcName=pick.n;
+}
 /* The circuit (zap/smoke) only exists once she is settled inside:
    never during the slide, in either direction. */
 function onCircuit(){ return deskOn&&deskAnim<=0&&!customBg; }
@@ -629,7 +666,7 @@ function startShock(vx,vy){
   bug.mode='shock'; bug.t=0; bug.target=null; bug.shrunk=false;
   bug.vx=(vx||0)*0.32; bug.vy=(vy||0)*0.32;
   shockTimer=4.5+Math.random()*4;
-  boltSeed=(Math.random()*1e9)|0; makeSmokePuffs();
+  boltSeed=(Math.random()*1e9)|0; pickBoltSource(); makeSmokePuffs();
   playShock();
 }
 function cancelShock(){
@@ -1188,14 +1225,22 @@ function smoothstep(a,b,x){
   var f=Math.max(0,Math.min(1,(x-a)/(b-a)));
   return f*f*(3-2*f);
 }
-/* ---- v15 lightning: drawn live, lands exactly on her ----
-   A jagged fractal arc from the top of the screen to the centre
-   of her body, regenerated every ~45ms (flicker), with side
-   branches, a violet plasma halo, blue-violet mid layer and a
-   white-hot core — the same purple-blue plasma as before, but
-   with a real lightning shape at any size, never an enlarged
-   sprite. Deterministic per zap (boltSeed) so a frame bucket
-   always draws the same arc. */
+/* ---- lightning: drawn live, lands exactly on her ----
+   v15: a jagged fractal arc with side branches, violet plasma
+   halo, blue-violet mid layer and a white-hot core — the same
+   purple-blue plasma, a real lightning shape at any size, never
+   an enlarged sprite. Regenerated every ~45ms (flicker),
+   deterministic per zap (boltSeed) so a frame bucket always
+   draws the same arc.
+   v19 (his test): the arc is born on a random part of the
+   circuit (pickBoltSource) instead of dropping from above, and
+   it is THICKER, like the original video's arc column: a wide
+   blue-violet halo, a fat plasma body and several white
+   filaments intertwining between the same two points, blown-out
+   white where they merge. The v18 bolt read "muito fininho" on
+   his phone. Same colours/plasma, same stroke count class (no
+   shadowBlur, v17 performance kept). If he dislikes it, the
+   v18 bolt is in the backup and comes straight back. */
 function boltRand(seed){
   var x=seed|0;
   return function(){
@@ -1244,31 +1289,53 @@ function drawBolt(){
   var flick=0.72+0.28*rnd();
   if(rnd()<0.14)flick*=0.45; /* occasional dip, like a real arc */
   var tx=bug.rx, ty=bug.ry-4*Math.min(bug.size,2); /* dead centre on her */
-  var topX=tx+(rnd()-0.5)*150;
-  var main=boltPath(rnd,topX,-24,tx,ty,34);
+  /* v19: born on the circuit part picked for this zap */
+  var sx=boltSrc?boltSrc.x:tx, sy=boltSrc?boltSrc.y:0;
+  var dist=Math.hypot(tx-sx,ty-sy);
+  var jag=Math.max(13,Math.min(38,dist*0.15));
+  var main=boltPath(rnd,sx,sy,tx,ty,jag);
+  /* intertwining white filaments between the same two points,
+     like the original column: they separate, cross and merge */
+  var fil1=boltPath(rnd,sx,sy,tx,ty,jag*0.62);
+  var fil2=boltPath(rnd,sx,sy,tx,ty,jag*0.45);
   ctx.save();
   ctx.globalCompositeOperation='lighter';
-  /* branches first, under the main channel */
+  /* branches first, under the main channel; they spit sideways
+     off the arc, whichever way the arc itself is travelling */
   var nb=3+((rnd()*3)|0);
   for(var b=0;b<nb;b++){
     var idx=4+((rnd()*(main.length-10))|0);
     var bp=main[idx];
     var dir=rnd()<0.5?-1:1;
-    var bl=46+rnd()*96;
+    var bl=34+rnd()*78;
     var branch=boltPath(rnd,bp.x,bp.y,
-      bp.x+dir*bl*(0.5+rnd()*0.7),bp.y+bl*(0.55+rnd()*0.8),13);
-    strokePath(branch,7,'rgba(122,92,255,0.16)',env*flick*0.55);
-    strokePath(branch,3.4,'rgba(122,92,255,0.5)',env*flick*0.55);
-    strokePath(branch,1.3,'rgba(214,226,255,0.9)',env*flick*0.8);
+      bp.x+dir*bl*(0.55+rnd()*0.75),bp.y+(rnd()-0.28)*bl,11);
+    strokePath(branch,9,'rgba(122,92,255,0.15)',env*flick*0.55);
+    strokePath(branch,4.4,'rgba(122,92,255,0.5)',env*flick*0.55);
+    strokePath(branch,1.8,'rgba(214,226,255,0.9)',env*flick*0.8);
   }
-  /* main channel: halo -> plasma -> core */
-  strokePath(main,19,'rgba(108,72,255,0.13)',env*flick);
-  strokePath(main,10,'rgba(108,72,255,0.34)',env*flick);
-  strokePath(main,5,'rgba(138,116,255,0.72)',env*flick);
-  strokePath(main,2.4,'rgba(178,196,255,0.95)',env*flick);
-  strokePath(main,1.1,'rgba(255,255,255,1)',env*flick,0);
+  /* main column, thick like the original: wide halo -> fat
+     plasma body -> light layer -> white filaments -> core */
+  strokePath(main,36,'rgba(108,72,255,0.10)',env*flick);
+  strokePath(main,23,'rgba(108,72,255,0.20)',env*flick);
+  strokePath(main,13.5,'rgba(128,102,255,0.42)',env*flick);
+  strokePath(main,7.5,'rgba(168,186,255,0.66)',env*flick);
+  strokePath(fil1,5,'rgba(190,205,255,0.55)',env*flick);
+  strokePath(fil2,4,'rgba(190,205,255,0.5)',env*flick);
+  strokePath(fil1,2.4,'rgba(255,255,255,0.95)',env*flick);
+  strokePath(fil2,1.9,'rgba(255,255,255,0.9)',env*flick);
+  strokePath(main,3.4,'rgba(255,255,255,1)',env*flick);
+  /* source glow: the circuit part it jumps from lights up */
+  var sr=24+10*rnd();
+  var sg=ctx.createRadialGradient(sx,sy,1,sx,sy,sr);
+  sg.addColorStop(0,'rgba(255,255,255,'+(0.9*env*flick)+')');
+  sg.addColorStop(0.35,'rgba(196,206,255,'+(0.55*env*flick)+')');
+  sg.addColorStop(0.7,'rgba(140,110,255,'+(0.26*env*flick)+')');
+  sg.addColorStop(1,'rgba(120,90,255,0)');
+  ctx.fillStyle=sg;
+  ctx.beginPath(); ctx.arc(sx,sy,sr,0,Math.PI*2); ctx.fill();
   /* impact: white-violet bloom exactly where it hits her */
-  var ir=(30+14*rnd())*Math.min(1.8,0.7+0.4*bug.size);
+  var ir=(36+16*rnd())*Math.min(1.8,0.7+0.4*bug.size);
   var ig=ctx.createRadialGradient(tx,ty,1,tx,ty,ir);
   ig.addColorStop(0,'rgba(255,255,255,'+(0.95*env*flick)+')');
   ig.addColorStop(0.32,'rgba(196,206,255,'+(0.62*env*flick)+')');
@@ -1276,14 +1343,17 @@ function drawBolt(){
   ig.addColorStop(1,'rgba(120,90,255,0)');
   ctx.fillStyle=ig;
   ctx.beginPath(); ctx.arc(tx,ty,ir,0,Math.PI*2); ctx.fill();
-  /* sparks spitting off her shell */
-  ctx.strokeStyle='rgba(226,234,255,0.95)'; ctx.lineWidth=1.1; ctx.lineCap='round';
-  for(var sp=0;sp<9;sp++){
-    var ang=rnd()*Math.PI*2, r0=8+rnd()*16*Math.min(bug.size,2.4), r1=r0+7+rnd()*17;
+  /* sparks spitting off her shell, and off the circuit part
+     the arc jumped from */
+  ctx.strokeStyle='rgba(226,234,255,0.95)'; ctx.lineWidth=1.3; ctx.lineCap='round';
+  for(var sp=0;sp<14;sp++){
+    var fromSrc=sp>=9;
+    var cx0=fromSrc?sx:tx, cy0=fromSrc?sy:ty;
+    var ang=rnd()*Math.PI*2, r0=fromSrc?4+rnd()*8:8+rnd()*16*Math.min(bug.size,2.4), r1=r0+7+rnd()*17;
     ctx.globalAlpha=env*flick*(0.5+rnd()*0.5);
     ctx.beginPath();
-    ctx.moveTo(tx+Math.cos(ang)*r0,ty+Math.sin(ang)*r0);
-    ctx.lineTo(tx+Math.cos(ang)*r1,ty+Math.sin(ang)*r1);
+    ctx.moveTo(cx0+Math.cos(ang)*r0,cy0+Math.sin(ang)*r0);
+    ctx.lineTo(cx0+Math.cos(ang)*r1,cy0+Math.sin(ang)*r1);
     ctx.stroke();
   }
   ctx.globalAlpha=1;
