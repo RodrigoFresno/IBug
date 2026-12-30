@@ -5,29 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<!-- Full screen on the iPhone home screen (the Flux Capacitor/Beemo
-     recipe that already fills his 16e edge to edge): no manifest,
-     viewport-fit=cover and a TRANSLUCENT status bar, so the art
-     bleeds under the clock to the glass corners. A solid black bar
-     reserves its strip and leaves exactly the black band he asked
-     to remove. JS sizes everything from the physical screen in
-     standalone (see viewSize), because iOS reports a shorter
-     viewport there and leaves an uncovered band at the bottom. -->
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<!-- Full screen on the iPhone home screen, Pintows69 recipe (the one
+     that already fills his 16e): no manifest, viewport-fit=cover and
+     a SOLID BLACK status bar. The v12 black-translucent bar broke
+     the fill on his phone (reserved strip / dead band), so it is
+     undone: with the solid bar iOS gives the page the whole area
+     below the clock and the stage fills it corner to corner, no
+     extra black band top or bottom. JS sizes from the real visible
+     standalone viewport (visualViewport), never forcing the raw
+     screen height over a shorter webview. -->
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="iBug">
 <meta name="theme-color" content="#000000">
 <title>iBug</title>
-<link rel="icon" type="image/png" sizes="512x512" href="assets/icon512.png">
-<link rel="icon" type="image/png" sizes="180x180" href="assets/icon180.png">
-<!-- Exact-size icons regenerated from the approved 512 master
-     (Lanczos + mild sharpen, solid background, no transparency for
-     iOS to composite/blur): 180 is the iPhone home-screen size, so
-     iOS never rescales it. He must delete and re-add an icon added
-     before this round to pick the new one up. -->
-<link rel="apple-touch-icon" sizes="180x180" href="assets/icon180.png">
-<link rel="apple-touch-icon" sizes="167x167" href="assets/icon167.png">
-<link rel="apple-touch-icon" sizes="152x152" href="assets/icon152.png">
-<link rel="apple-touch-icon" sizes="120x120" href="assets/icon120.png">
+<!-- ONE home-screen icon only, under a NEW file name (v13): the
+     original icon in HD (ladybug on green, grey frame) from the
+     approved 512 master, exact 180x180 iPhone size, solid
+     background, no transparency. The v12 page declared four
+     apple-touch-icons and iOS kept an old/cached one on his home
+     screen; a single link + fresh name forces it to fetch this
+     file. He must delete the current home-screen icon and re-add
+     from Safari to pick it up. -->
+<link rel="apple-touch-icon" sizes="180x180" href="assets/icon180-v13.png">
+<link rel="icon" type="image/png" sizes="512x512" href="assets/icon512-v13.png">
 <!-- Launch image at the 16e's exact physical pixels (390x844 @3x):
      without it iOS shows a scaled snapshot while loading, which is
      one of the blurs seen when opening from the home screen. -->
@@ -44,7 +44,7 @@
   /* --app-w/--app-h are set by JS from the real visible size (the
      physical screen in standalone, where iOS under-reports the
      viewport); 100dvh is only the pre-JS fallback. */
-  #app{position:fixed;left:0;top:0;width:var(--app-w,100vw);height:var(--app-h,100dvh);background:#000;overflow:hidden;touch-action:none}
+  #app{position:fixed;inset:0;width:var(--app-w,100vw);height:var(--app-h,100dvh);background:#000;overflow:hidden;touch-action:none}
   #cv{position:absolute;left:0;top:0;display:block;touch-action:none}
   /* Entry/exit animation read from the original binary: hitMenu and
      FirstLoad use UIViewAnimationTransitionFlipFromLeft (1) for 1.0s,
@@ -557,12 +557,13 @@ function onOrientation(beta,gamma){
 }
 var view={w:320,h:480,s:1,dpr:1,cssW:0,cssH:0};
 
-/* Full-screen sizing (Flux Capacitor lesson): in a home-screen
-   launch with a translucent status bar iOS reports a viewport
-   shorter than the glass and shifts the page up, leaving an
-   uncovered band at the bottom — so in standalone the physical
-   screen size wins. In a tab/preview the visual viewport is the
-   honest visible area. */
+/* Full-screen sizing (Pintows69 recipe, solid black status bar):
+   the honest visible area is visualViewport/innerHeight — in a
+   home-screen launch that is the whole webview below the clock.
+   v12 forced the raw physical screen height over it, which pushed
+   part of the stage off the visible area and left the dead band
+   he rejected. The screen size is only a fallback when the
+   viewport reports nothing usable. */
 var EMBEDDED=false; try{EMBEDDED=window.self!==window.top;}catch(e){EMBEDDED=true;}
 var STANDALONE=(navigator.standalone===true)||
   (window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);
@@ -573,17 +574,13 @@ function viewSize(){
   if(!(vw>0)&&de)vw=de.clientWidth||0;
   if(!(vh>0)&&de)vh=de.clientHeight||0;
   var vv=window.visualViewport;
-  if(vv&&vv.width>0&&vv.height>0&&!STANDALONE){
-    vw=vw>0?Math.min(vw,vv.width):vv.width;
-    vh=vh>0?Math.min(vh,vv.height):vv.height;
+  if(vv&&vv.width>0&&vv.height>0){
+    /* visualViewport is the real visible box in tab, preview and
+       standalone alike; inner* can lag it during launch/rotation */
+    vw=vv.width; vh=vv.height;
   }
   var sw=0,sh=0;
   try{sw=window.screen.width||0;sh=window.screen.height||0;}catch(e){}
-  if(STANDALONE&&!EMBEDDED&&sw>0&&sh>0){
-    var land=(vw>200&&vh>200)?vw>vh:sw>sh;
-    vw=Math.max(vw,land?Math.max(sw,sh):Math.min(sw,sh));
-    vh=Math.max(vh,land?Math.min(sw,sh):Math.max(sw,sh));
-  }
   if(!(vw>0))vw=sw>0?Math.min(sw,sh||sw):390;
   if(!(vh>0))vh=sh>0?Math.max(sw,sh):844;
   return{w:Math.round(vw),h:Math.round(vh)};
@@ -612,7 +609,8 @@ function resize(){
 }
 window.addEventListener('resize',resize);
 window.addEventListener('orientationchange',function(){setTimeout(resize,60);setTimeout(resize,350);});
-if(window.visualViewport)window.visualViewport.addEventListener('resize',resize);
+if(window.visualViewport){window.visualViewport.addEventListener('resize',resize);window.visualViewport.addEventListener('scroll',resize);}
+window.addEventListener('pageshow',resize);
 resize();
 /* standalone window settles after launch; re-check without churn
    (resize() no-ops when nothing changed) */
@@ -907,11 +905,9 @@ function drawBolt(){
   var env=smoothstep(0,0.045,bug.t)*(1-smoothstep(0.82,BOLT_END,bug.t));
   if(env<=0.003)return;
   var phase=Math.min(9.999,bug.t*12);
-  var i0=Math.floor(phase), frac=phase-i0;
   ctx.save();
   ctx.globalCompositeOperation='lighter';
-  drawBoltFrame(i0,env);
-  if(frac>0.45&&i0<9)drawBoltFrame(i0+1,env*(frac-0.45)/0.55*0.6);
+  drawBoltFrame(Math.floor(phase),env);
   ctx.restore();
 }
 /* One smoke tile (6x5 atlas of the real cloud sequence) stretched
@@ -1005,10 +1001,12 @@ function drawShockOverlay(){
   drawSmoke();
   drawBolt(); /* bolt stays visible over the bursting smoke, as filmed */
 }
-/* Crossfaded sprite frames: the original leg cycle (002..050) and
-   antenna cycle (001..125) are blended between neighbouring frames
-   at display rate, so the walk reads continuous instead of stepped.
-   Same original artwork, no redrawn frames. */
+/* ONE sharp sprite frame at a time. v12 crossfaded neighbouring
+   leg/antenna frames drawing BOTH near-opaque, which left the
+   ghost trail he saw behind her (double legs, double head).
+   Fluidity comes from interpolating her position/angle every
+   display frame and from the frame rate of the cycles, never
+   from drawing two ladybugs. Same original artwork. */
 function drawLegFrame(frame,side,alpha){
   var lf=((frame%50)+50)%50;
   ctx.globalAlpha=alpha;
@@ -1041,6 +1039,10 @@ function getShadow(){
 }
 function draw(){
   ctx.setTransform(view.dpr*view.s,0,0,view.dpr*view.s,0,0);
+  /* repaint the WHOLE canvas every frame: nothing of the previous
+     pose can survive anywhere the background has not loaded yet */
+  ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,320,view.h);
   if(deskAnim>0){
     var de=deskAnim*deskAnim*(3-2*deskAnim);
     var off=(1-de)*320*deskDir, ob=otherBg(), cb=curBg();
@@ -1084,22 +1086,14 @@ function draw(){
   ctx.save(); ctx.translate(95,185); ctx.scale(0.72,1); ctx.translate(-95,-185);
   ctx.drawImage(getShadow(),-10,80,210,210); ctx.restore();
   if(IMG.legs.naturalWidth){
-    var lp=bug.rleg, l0=1+(Math.floor(lp)%49), l1=1+((Math.floor(lp)+1)%49);
-    var lf2=lp-Math.floor(lp); lf2=lf2*lf2*(3-2*lf2);
-    var walkA=1-bug.legRest;
-    if(walkA>0.01){
-      if(lf2>0.02){drawLegFrame(l1,0,walkA); drawLegFrame(l1,1,walkA);}
-      drawLegFrame(l0,0,walkA*(1-lf2)); drawLegFrame(l0,1,walkA*(1-lf2));
-    }
-    if(bug.legRest>0.01){drawLegFrame(0,0,bug.legRest); drawLegFrame(0,1,bug.legRest);}
+    /* nearest single frame; rest pose only once she has settled */
+    var lf=bug.legRest>0.5?0:1+(Math.round(bug.rleg)%49);
+    drawLegFrame(lf,0,1); drawLegFrame(lf,1,1);
   }
   var shell=S.cute?IMG.shellCute:IMG.shell;
   if(shell.naturalWidth)ctx.drawImage(shell,1,14.5,188,275);
   if(IMG.antenna.naturalWidth){
-    var ap=bug.rant, a0=Math.floor(ap)%125, a1=(a0+1)%125;
-    var af2=ap-Math.floor(ap); af2=af2*af2*(3-2*af2);
-    if(af2>0.02)drawAntennaFrame(a1,1);
-    drawAntennaFrame(a0,1-af2);
+    drawAntennaFrame(Math.round(bug.rant)%125,1);
   }
   ctx.restore();
   drawShockOverlay();
@@ -1269,10 +1263,34 @@ app.addEventListener('pointerdown',function(e){
     }
   }
 });
+/* Desk swipe (home <-> inside of the iPhone): a clear horizontal
+   drag ANYWHERE, including starting on top of her, switches side
+   the moment it crosses the threshold — during the move, not only
+   on release (v12 waited for pointerup with a 48-unit/1.35-ratio
+   bar and the ouch reaction stole drags that started on her, so
+   the swipe never entered the inside screen on his phone).
+   Thresholds, in design units (320 = screen width, so 34 is ~41px
+   on his 16e): |dx| >= 34 and |dx| > |dy| x 1.15. A still tap is
+   food, a short drag on her (< 34) stays tickle/ouch; a longer
+   horizontal drag is a swipe and cancels that reaction. */
+var SWIPE_MIN=34, SWIPE_RATIO=1.15;
+function isSwipe(dx,dy){
+  return S.swipe&&deskAnim<=0&&Math.abs(dx)>=SWIPE_MIN&&Math.abs(dx)>Math.abs(dy)*SWIPE_RATIO;
+}
+function doSwipe(dx){
+  deskDir=dx<0?1:-1; deskOn=!deskOn; deskAnim=1; menuTapCount=0;
+  if(bug.mode==='tickle'||bug.mode==='ouch'){bug.mode='idle';bug.t=0;bug.wiggle=0;bug.rest=0.3;}
+  if(onCircuit())shockTimer=1.1; else cancelShock();
+  play('feed');
+}
 app.addEventListener('pointermove',function(e){
   if(state!=='main'||!ptr)return;
   var p=toDesign(e);
   if(Math.hypot(p.x-ptr.x,p.y-ptr.y)>10)ptr.moved=true;
+  if(!ptr.swiped&&isSwipe(p.x-ptr.x,p.y-ptr.y)){
+    ptr.swiped=true; doSwipe(p.x-ptr.x); return;
+  }
+  if(ptr.swiped)return;
   if(ptr.onBug&&ptr.moved&&!ptr.ouched&&bug.mode!=='shock'){
     ptr.ouched=true;
     startReaction('ouch');
@@ -1300,15 +1318,12 @@ function cornerTap(p){
 app.addEventListener('pointerup',function(e){
   if(state!=='main'||!ptr)return;
   var p=toDesign(e), dx=p.x-ptr.x, dy=p.y-ptr.y;
-  var wasBug=ptr.onBug, wasMoved=ptr.moved, wasOuch=ptr.ouched, wasTickled=ptr.tickled;
+  var wasBug=ptr.onBug, wasMoved=ptr.moved, wasOuch=ptr.ouched, wasTickled=ptr.tickled, wasSwiped=ptr.swiped;
   ptr=null;
+  if(wasSwiped)return;
   if(!wasMoved&&!wasOuch&&cornerTap(p)){openMenu();return;}
-  /* swipe to the inside-of-the-phone board picture (and back) */
-  if(S.swipe&&Math.abs(dx)>48&&Math.abs(dx)>Math.abs(dy)*1.35){menuTapCount=0;
-    deskDir=dx<0?1:-1; deskOn=!deskOn; deskAnim=1;
-    if(onCircuit())shockTimer=1.1; else cancelShock();
-    play('feed'); return;
-  }
+  /* release fallback for sparse move events: same easy threshold */
+  if(isSwipe(dx,dy)){doSwipe(dx);return;}
   if(bug.mode==='shock')return; /* wait out the smoke; swipe/menu cancel */
   if(wasMoved||wasOuch)return;
   if(wasBug){
@@ -1328,6 +1343,7 @@ app.addEventListener('pointerup',function(e){
 });
 app.addEventListener('pointercancel',function(){ptr=null});
 document.addEventListener('contextmenu',function(e){e.preventDefault()});
+document.addEventListener('gesturestart',function(e){e.preventDefault()});
 document.addEventListener('visibilitychange',function(){
   if(document.hidden){stopAllAudio();cancelShock();}
 });
@@ -1378,7 +1394,7 @@ window.__ibug={bug:bug,crumbs:crumbs,settings:S,
   openMenu:openMenu,show:show,startShock:startShock,cornerTap:cornerTap,goWelcome:goWelcome,
   tilt:tilt,onOrientation:onOrientation,startTiltCalibration:startTiltCalibration,
   view:view,standalone:STANDALONE,resize:resize,
-  get menuTapCount(){return menuTapCount},MENU_TAPS:MENU_TAPS,MENU_TAP_GAP_MS:MENU_TAP_GAP_MS};
+  get menuTapCount(){return menuTapCount},MENU_TAPS:MENU_TAPS,MENU_TAP_GAP_MS:MENU_TAP_GAP_MS,SWIPE_MIN:SWIPE_MIN,SWIPE_RATIO:SWIPE_RATIO,isSwipe:isSwipe,doSwipe:doSwipe};
 })();
 </script>
 </body>
