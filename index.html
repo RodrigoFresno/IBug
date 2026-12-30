@@ -38,8 +38,9 @@
 <link rel="preload" as="image" href="assets/default_tall.webp">
 <link rel="preload" as="image" href="assets/welcome_tall.webp">
 <link rel="preload" as="image" href="assets/menu_tall.webp">
-<link rel="preload" as="image" href="assets/stock_tall.webp">
-<link rel="preload" as="image" href="assets/inside16e.webp">
+<!-- v17: stock/inside backgrounds are NOT preloaded any more;
+     they load with the menu (warmBgs) instead of competing with
+     the entry art and the sprite sheets at launch. -->
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0;background:#000;height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none}
@@ -239,9 +240,14 @@ loadSettings();
 /* ---------- images ---------- */
 function img(src){
   var i=new Image(); i.src=src;
-  /* decode off the critical path: a first-draw decode of the big
-     atlases mid-walk is a visible hitch (one of the travadinhas) */
-  if(i.decode)i.decode().catch(function(){});
+  /* v17: NO eager decode() here. v16 called decode() on every
+     sprite sheet at launch, forcing the phone to decode the two
+     7140x5940 antenna sheets (170MB of RGBA each), the two
+     4200x4200 leg sheets (71MB each) and both shells before she
+     even appeared — over 500MB decoded resident, so iOS kept
+     evicting and re-decoding sheets mid-walk: the travando he
+     reported on the 16e. Decoding is now explicit, per tier,
+     off the entry path (loadTier/warmFx). */
   return i;
 }
 var IMG={
@@ -253,17 +259,9 @@ var IMG={
      NO lens (the lens faces out of the phone; the bracket back is plain
      metal cloned from the bracket itself). Every text block and both
      Apple logos flipped back readable/upright in place.
-     Fills the 1170x2532 screen undistorted, no white margin. */
-  inside:img('assets/inside16e.webp'),
-  /* HD sprites (v15, gigantona sem borrão): clean 2x upscale of
-     the already-upscaled v14 art, no redraw — shell/cockroach
-     1504x2200 (8x the 188x275 original), leg tiles 420x840 in
-     two 4200x4200 sheets, antenna/head tiles 1020x660 in two
-     7140x5940 sheets (split so no sheet breaks the iOS 8192
-     texture limit). Sharp even filling the 16e screen. */
-  shell:img('assets/shell_hd.webp'), shellCute:img('assets/shell_cute_hd.webp'),
-  antennaA:img('assets/antenna_a_hd.webp'), antennaB:img('assets/antenna_b_hd.webp'),
-  legsL:img('assets/legs_left_hd.webp'), legsR:img('assets/legs_right_hd.webp'),
+     Fills the 1170x2532 screen undistorted, no white margin.
+     v17: created lazily by warmBgs() at the menu, not at launch. */
+  inside:null,
   crumb:img('assets/crumb.webp')
   /* v15 zap/smoke are drawn live (procedural lightning + smoke
      puffs, same violet-blue plasma): the v14 extracted bolt/smoke
@@ -273,7 +271,83 @@ var IMG={
 var customStart=null, customBg=null; // Image objects from Photos (his screenshot lives only on the device)
 /* warm both desk backgrounds as soon as they exist (see warmBgs) */
 IMG.stock.addEventListener('load',function(){warmBgs()});
-IMG.inside.addEventListener('load',function(){warmBgs()});
+
+/* ---------- sprite tiers (v17 performance) ----------
+   The v15 HD sheets are correctly sized for a gigantona (at
+   2.6x her antenna tile lands ~1067px wide on the glass, leg
+   tile ~439px, shell ~1180px — the HD tiles are 1020/420/1504,
+   so she stays razor sharp filling the screen), but at normal
+   size those same tiles are drawn at 410/169/454px: v16 sampled
+   4.69M source pixels, rotated, with medium/high smoothing,
+   every single frame, from >500MB of decoded sheets. That is
+   what travava.
+   Now two tiers of the SAME artwork, only one resident:
+   - 'md': exact half-size sheets (antenna tiles 510x330, leg
+     tiles 210x420, shell 752x1100). Still larger than her
+     on-glass size up to ~1.24x, so normal-size sharpness is
+     unchanged; decoded resident drops from ~506MB to ~124MB.
+   - 'hd': the v15 sheets, loaded only while she is actually
+     growing past ~1.10x (preloaded) and swapped in at 1.24x
+     (the md antenna tile, 510px, still covers her 508px
+     on-glass width there, so the swap is invisible),
+     so gigantona keeps the full HD he ordered. Shrinking back
+     under 1.12x (zap / Calorias off) swaps back and FREES the
+     HD sheets. Only the shell in use (ladybug or cockroach)
+     is ever loaded. */
+var SPR={tier:(S.size>1.24?'hd':'md'),md:null,hd:null,loading:{}};
+function spriteSet(tier){
+  var hd=tier==='hd', suf=hd?'_hd':'_md';
+  return{tier:tier,ready:false,
+    shell:img('assets/'+(S.cute?'shell_cute':'shell')+suf+'.webp'),
+    antennaA:img('assets/antenna_a'+suf+'.webp'),
+    antennaB:img('assets/antenna_b'+suf+'.webp'),
+    legsL:img('assets/legs_left'+suf+'.webp'),
+    legsR:img('assets/legs_right'+suf+'.webp'),
+    legW:hd?420:210,legH:hd?840:420,antW:hd?1020:510,antH:hd?660:330};
+}
+function setImages(set){return[set.shell,set.antennaA,set.antennaB,set.legsL,set.legsR];}
+function loadTier(tier){
+  if(SPR[tier]||SPR.loading[tier])return;
+  SPR.loading[tier]=true;
+  var set=spriteSet(tier); SPR[tier]=set;
+  var imgs=setImages(set),done=0;
+  var fin=function(){
+    if(++done>=imgs.length){set.ready=true;SPR.loading[tier]=false;}
+  };
+  imgs.forEach(function(im){
+    if(im.decode)im.decode().then(fin,fin);
+    else{im.addEventListener('load',fin);im.addEventListener('error',fin);}
+  });
+  /* decode() can stall on a huge sheet; naturalWidth is enough
+     to draw, so never let the tier swap wait forever */
+  setTimeout(function(){
+    if(imgs.every(function(im){return im.naturalWidth>0})){
+      set.ready=true;SPR.loading[tier]=false;
+    }
+  },6000);
+}
+function spr(){return SPR[SPR.tier]||SPR.md||SPR.hd;}
+function freeTier(tier){
+  var set=SPR[tier]; SPR[tier]=null;
+  if(set)setImages(set).forEach(function(im){try{im.src='';}catch(e){}});
+}
+/* Called every frame; pure comparisons unless a swap is due.
+   Hysteresis (in at 1.24, out at 1.12, preloads at 1.10/1.18)
+   so she can never thrash tiers hovering at one size. While the
+   wanted tier loads, the resident tier keeps drawing (briefly
+   upscaled, never blank). */
+function ensureSprites(){
+  if(SPR.tier==='md'&&bug.sizeTarget>1.10)loadTier('hd');
+  if(SPR.tier==='hd'&&bug.sizeTarget<1.18)loadTier('md');
+  var want=bug.size>1.24?'hd':(bug.size<1.12?'md':SPR.tier);
+  if(want!==SPR.tier&&SPR[want]&&SPR[want].ready){
+    var old=SPR.tier; SPR.tier=want;
+    bugCache.key=''; burntCache={};
+    freeTier(old);
+    warmFxSoon();
+  }
+}
+loadTier(SPR.tier);
 
 /* ---------- IndexedDB photos ---------- */
 var idb=null;
@@ -671,8 +745,12 @@ function resize(){
   try{bugCtx.imageSmoothingQuality='medium'}catch(e){}
   document.documentElement.style.setProperty('--app-w',vs.w+'px');
   document.documentElement.style.setProperty('--app-h',vs.h+'px');
-  /* canvas resize resets context state; set smoothing once here.
-     'high' so the HD sprite stays crisp gigantona (v15) */
+  /* canvas resize resets context state; set smoothing once here
+     (never per frame: v16 re-set imageSmoothingQuality on every
+     draw). The assembled sprite canvas is already ~1:1 with the
+     glass, so 'medium' on the rotated blit stays crisp; the
+     expensive filtering happens once, axis-aligned, in the
+     assembly (bugSpriteCanvas). */
   ctx.imageSmoothingEnabled=true;
   try{ctx.imageSmoothingQuality='medium'}catch(e){}
   bgCache={};
@@ -1056,9 +1134,33 @@ function curBg(){ return bgFor(deskOn); }
    the game, after a photo change and after a resize settles. */
 function warmBgs(){
   try{
+    if(!IMG.inside){
+      IMG.inside=img('assets/inside16e.webp');
+      IMG.inside.addEventListener('load',function(){warmBgs()});
+    }
     var a=bgFor(false), b=bgFor(true);
     if(a.im&&a.im.naturalWidth)bgCanvas(a.im,a.custom);
     if(b.im&&b.im.naturalWidth)bgCanvas(b.im,b.custom);
+  }catch(e){}
+}
+/* Pre-build the zap effects while he is in the menu, never on
+   the first shocked frame: the smoke puff sprites (78 radial
+   gradients) and the burnt sprite (a per-pixel pass over up to
+   1140x1800) used to be built mid-zap, inside the smoke — a
+   guaranteed hitch exactly when the bolt landed. Retries until
+   the resident sprite tier is decoded. */
+var warmFxTimer=0,warmFxTries=0;
+function warmFxSoon(){
+  warmFxTries=0;
+  clearTimeout(warmFxTimer);
+  warmFxTimer=setTimeout(warmFx,450);
+}
+function warmFx(){
+  try{
+    if(!puffSprites)makePuffSprites();
+    var set=spr();
+    if(set&&set.ready&&set.shell.naturalWidth)getBurnt();
+    else if(warmFxTries++<8){clearTimeout(warmFxTimer);warmFxTimer=setTimeout(warmFx,600);}
   }catch(e){}
 }
 function smoothstep(a,b,x){
@@ -1097,16 +1199,20 @@ function boltPath(rnd,x0,y0,x1,y1,jag){
   }
   return pts;
 }
-function strokePath(pts,width,style,alpha,blur,blurColor){
+function strokePath(pts,width,style,alpha){
+  /* v17: no shadowBlur. v16 stroked the bolt 10+ times a frame
+     with shadowBlur 5-22, which forces a full software blur
+     pass per stroke on iOS — the zap itself travava. The glow
+     is now just wider, fainter strokes under the same channel
+     (the layered halo below), same plasma, no blur pass. */
   ctx.globalAlpha=alpha;
   ctx.strokeStyle=style; ctx.lineWidth=width;
   ctx.lineJoin='round'; ctx.lineCap='round';
-  ctx.shadowBlur=blur||0; ctx.shadowColor=blurColor||'transparent';
   ctx.beginPath();
   ctx.moveTo(pts[0].x,pts[0].y);
   for(var i=1;i<pts.length;i++)ctx.lineTo(pts[i].x,pts[i].y);
   ctx.stroke();
-  ctx.shadowBlur=0; ctx.globalAlpha=1;
+  ctx.globalAlpha=1;
 }
 function drawBolt(){
   if(bug.t>BOLT_END)return;
@@ -1130,13 +1236,15 @@ function drawBolt(){
     var bl=46+rnd()*96;
     var branch=boltPath(rnd,bp.x,bp.y,
       bp.x+dir*bl*(0.5+rnd()*0.7),bp.y+bl*(0.55+rnd()*0.8),13);
-    strokePath(branch,3.4,'rgba(122,92,255,0.5)',env*flick*0.55,10,'rgba(130,100,255,0.8)');
-    strokePath(branch,1.3,'rgba(214,226,255,0.9)',env*flick*0.8,0);
+    strokePath(branch,7,'rgba(122,92,255,0.16)',env*flick*0.55);
+    strokePath(branch,3.4,'rgba(122,92,255,0.5)',env*flick*0.55);
+    strokePath(branch,1.3,'rgba(214,226,255,0.9)',env*flick*0.8);
   }
   /* main channel: halo -> plasma -> core */
-  strokePath(main,10,'rgba(108,72,255,0.34)',env*flick,22,'rgba(124,92,255,0.95)');
-  strokePath(main,5,'rgba(138,116,255,0.72)',env*flick,12,'rgba(150,130,255,0.9)');
-  strokePath(main,2.4,'rgba(178,196,255,0.95)',env*flick,5,'rgba(190,210,255,0.9)');
+  strokePath(main,19,'rgba(108,72,255,0.13)',env*flick);
+  strokePath(main,10,'rgba(108,72,255,0.34)',env*flick);
+  strokePath(main,5,'rgba(138,116,255,0.72)',env*flick);
+  strokePath(main,2.4,'rgba(178,196,255,0.95)',env*flick);
   strokePath(main,1.1,'rgba(255,255,255,1)',env*flick,0);
   /* impact: white-violet bloom exactly where it hits her */
   var ir=(30+14*rnd())*Math.min(1.8,0.7+0.4*bug.size);
@@ -1230,17 +1338,29 @@ function drawSmoke(){
   }
   ctx.globalAlpha=1;
 }
+var shockGrad=null,shockGradKey='';
 function drawShockOverlay(){
   if(bug.mode!=='shock'||deskAnim>0)return; /* never over the slide */
-  /* luminous burst under her as the smoke is born */
+  /* luminous burst under her as the smoke is born. v17: the
+     gradient is built once per zap (she is stationary through
+     the burst) and only its own disc is filled — v16 rebuilt
+     the gradient and filled the WHOLE 1170x2532 canvas with it
+     every frame. Alpha rides on globalAlpha instead. */
   if(bug.t>SMOKE_BORN-0.1&&bug.t<SMOKE_FULL+0.22){
     var bp=smoothstep(SMOKE_BORN-0.1,SMOKE_BORN+0.08,bug.t)*
            (1-smoothstep(SMOKE_FULL,SMOKE_FULL+0.22,bug.t));
-    var bg=ctx.createRadialGradient(bug.rx,bug.ry,4,bug.rx,bug.ry,175);
-    bg.addColorStop(0,'rgba(240,246,255,'+(0.8*bp)+')');
-    bg.addColorStop(0.45,'rgba(205,220,255,'+(0.42*bp)+')');
-    bg.addColorStop(1,'rgba(190,205,255,0)');
-    ctx.fillStyle=bg;ctx.fillRect(0,0,320,view.h);
+    var gk=Math.round(bug.rx)+'|'+Math.round(bug.ry);
+    if(gk!==shockGradKey){
+      shockGradKey=gk;
+      shockGrad=ctx.createRadialGradient(bug.rx,bug.ry,4,bug.rx,bug.ry,175);
+      shockGrad.addColorStop(0,'rgba(240,246,255,0.8)');
+      shockGrad.addColorStop(0.45,'rgba(205,220,255,0.42)');
+      shockGrad.addColorStop(1,'rgba(190,205,255,0)');
+    }
+    ctx.globalAlpha=bp;
+    ctx.fillStyle=shockGrad;
+    ctx.fillRect(bug.rx-175,bug.ry-175,350,350);
+    ctx.globalAlpha=1;
   }
   drawSmoke(); /* smoke over her, bolt over the smoke */
   drawBolt();
@@ -1251,24 +1371,28 @@ function drawShockOverlay(){
    Fluidity comes from interpolating her position/angle every
    display frame and from the frame rate of the cycles, never
    from drawing two ladybugs. Same original artwork. */
-function drawLegFrame(frame,side,alpha){
+function drawLegFrame(g,set,frame,side,alpha){
   var lf=((frame%50)+50)%50;
-  var im=side===0?IMG.legsL:IMG.legsR;
-  if(!im.naturalWidth)return;
-  ctx.globalAlpha=alpha;
-  ctx.drawImage(im,(lf%10)*420,Math.floor(lf/10)*840,420,840,side===0?0:115,102,70,140);
-  ctx.globalAlpha=1;
+  var im=side===0?set.legsL:set.legsR;
+  if(!im.naturalWidth)return false;
+  g.globalAlpha=alpha;
+  g.drawImage(im,(lf%10)*set.legW,Math.floor(lf/10)*set.legH,set.legW,set.legH,
+              side===0?0:115,102,70,140);
+  g.globalAlpha=1;
+  return true;
 }
-function drawAntennaFrame(frame,alpha){
-  /* HD sheets: frames 0-62 in antenna_a_hd, 63-124 in
-     antenna_b_hd, 7 columns of 1020x660 tiles. Same 125
+function drawAntennaFrame(g,set,frame,alpha){
+  /* Sheets: frames 0-62 in antenna_a, 63-124 in antenna_b,
+     7 columns of tiles (1020x660 hd / 510x330 md). Same 125
      original frames, clean-upscaled, never redrawn. */
   var af=((frame%125)+125)%125;
-  var im=af<63?IMG.antennaA:IMG.antennaB, k=af<63?af:af-63;
-  if(!im.naturalWidth)return;
-  ctx.globalAlpha=alpha;
-  ctx.drawImage(im,(k%7)*1020,Math.floor(k/7)*660,1020,660,10,27,170,110);
-  ctx.globalAlpha=1;
+  var im=af<63?set.antennaA:set.antennaB, k=af<63?af:af-63;
+  if(!im.naturalWidth)return false;
+  g.globalAlpha=alpha;
+  g.drawImage(im,(k%7)*set.antW,Math.floor(k/7)*set.antH,set.antW,set.antH,
+              10,27,170,110);
+  g.globalAlpha=1;
+  return true;
 }
 /* ---- burnt sprite, made from her own HD sprite ----
    Legs (rest frame), shell (ladybug or cockroach, whichever is
@@ -1278,21 +1402,25 @@ function drawAntennaFrame(frame,alpha){
    Cached per shell; sharp even gigantona. */
 var burntCache={};
 function getBurnt(){
-  var key=S.cute?'cute':'shell';
+  var set=spr(); if(!set)return null;
+  var key=(S.cute?'cute':'shell')+'|'+set.tier;
   if(burntCache[key])return burntCache[key];
-  var shell=S.cute?IMG.shellCute:IMG.shell;
-  if(!shell.naturalWidth||!IMG.legsL.naturalWidth||!IMG.antennaA.naturalWidth)return null;
-  var SS=4, c=document.createElement('canvas');
+  var shell=set.shell;
+  if(!shell.naturalWidth||!set.legsL.naturalWidth||!set.antennaA.naturalWidth)return null;
+  /* resolution matched to the tier: md she is at most ~1.3x on
+     the glass (~600px wide), hd gigantona needs the full pass.
+     Built in the menu by warmFx, never mid-zap. */
+  var SS=set.tier==='hd'?6:3, c=document.createElement('canvas');
   c.width=190*SS; c.height=300*SS;
   var g=c.getContext('2d'); g.scale(SS,SS);
   g.imageSmoothingEnabled=true;
   try{g.imageSmoothingQuality='high'}catch(e){}
-  g.drawImage(IMG.legsL,0,0,420,840,0,102,70,140);
-  g.drawImage(IMG.legsR,0,0,420,840,115,102,70,140);
+  g.drawImage(set.legsL,0,0,set.legW,set.legH,0,102,70,140);
+  g.drawImage(set.legsR,0,0,set.legW,set.legH,115,102,70,140);
   g.drawImage(shell,1,14.5,188,275);
   /* antennae droop: squash the head layer toward the shell */
   g.save(); g.translate(95,118); g.scale(1.04,0.74); g.translate(-95,-118);
-  g.drawImage(IMG.antennaA,0,0,1020,660,10,27,170,110);
+  g.drawImage(set.antennaA,0,0,set.antW,set.antH,10,27,170,110);
   g.restore();
   try{
     var id=g.getImageData(0,0,c.width,c.height), d=id.data;
@@ -1350,10 +1478,16 @@ function getShadow(){
 }
 function draw(){
   ctx.setTransform(view.dpr*view.s,0,0,view.dpr*view.s,0,0);
-  /* repaint the WHOLE canvas every frame: nothing of the previous
-     pose can survive anywhere the background has not loaded yet */
+  /* The background picture covers the whole canvas, so the v16
+     full-screen black fillRect under it was a second 1170x2532
+     paint every frame for nothing. Fill only while a background
+     has not loaded yet (nothing of the previous pose survives:
+     the picture repaint below is still whole-canvas). */
   ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
-  ctx.fillStyle='#000'; ctx.fillRect(0,0,320,view.h);
+  var bgReady=deskAnim>0&&deskTarget!==null
+    ?(bgFor(deskOn).im&&bgFor(deskOn).im.naturalWidth&&bgFor(deskTarget).im&&bgFor(deskTarget).im.naturalWidth)
+    :(curBg().im&&curBg().im.naturalWidth);
+  if(!bgReady){ctx.fillStyle='#000';ctx.fillRect(0,0,320,view.h);}
   if(deskAnim>0&&deskTarget!==null){
     /* Both backgrounds side by side, sliding together in the
        swipe direction: progress runs 0 -> 1 (deskAnim 1 -> 0),
@@ -1402,11 +1536,63 @@ function draw(){
    the original; the binary keeps Bug_View separate from the
    settings/info view, so this is reproduced from his memory,
    not proven from the IPA). Same single sharp frame, no trail. */
+/* ---- assembled-sprite cache (v17) ----
+   v16 drew her four layers straight onto the game canvas every
+   frame: two leg tiles, the shell and the antenna tile, each
+   sampled from the huge HD sheets, rotated, with medium/high
+   smoothing — 4.69M source pixels a frame at normal size.
+   Now she is assembled ONCE per (leg frame, antenna frame,
+   shell, burnt step, size bucket) into an offscreen canvas at
+   the resolution she actually occupies on the glass (k chosen
+   so the canvas is ~1:1 with her physical pixels, capped at
+   1520px wide — the HD shell's own width, so gigantona loses
+   nothing), axis-aligned from the resident tier's right-sized
+   sheets. The frame itself is then ONE rotated blit of that
+   canvas. Position, angle, wiggle, bank, squash and the growth
+   pulse all live in the blit transform, so they never force a
+   re-assembly; only a new animation frame or size bucket does.
+   At normal size: ~1.17M source pixels axis-aligned + a
+   475x750 blit, against 4.69M rotated. Idle/resting, most
+   frames are a pure cache hit. */
+var bugCache={key:'',cv:null};
+var BUG_K_STEPS=[1.6,2,2.5,3.2,4,5,6.4,8];
+function bugSpriteCanvas(){
+  var set=spr(); if(!set)return null;
+  var lf=bug.legRest>0.5?0:1+(Math.round(bug.rleg)%49);
+  var af=Math.round(bug.rant)%125;
+  var burntQ=Math.round(burntAmount()*16)/16;
+  var need=view.dpr*view.s*0.66*bug.size*(bug.mode==='grab'?1.07:1);
+  var k=BUG_K_STEPS[BUG_K_STEPS.length-1];
+  for(var i=0;i<BUG_K_STEPS.length;i++){if(BUG_K_STEPS[i]>=need){k=BUG_K_STEPS[i];break;}}
+  var key=set.tier+'|'+(S.cute?1:0)+'|'+lf+'|'+af+'|'+burntQ+'|'+k;
+  if(key===bugCache.key&&bugCache.cv)return bugCache.cv;
+  if(!bugCache.cv)bugCache.cv=document.createElement('canvas');
+  var c=bugCache.cv, W=Math.round(190*k), H=Math.round(300*k);
+  if(c.width!==W||c.height!==H){c.width=W;c.height=H;}
+  var g=c.getContext('2d');
+  g.setTransform(k,0,0,k,0,0);
+  g.clearRect(0,0,190,300);
+  g.imageSmoothingEnabled=true;
+  try{g.imageSmoothingQuality=k>=6.4?'high':'medium';}catch(e){}
+  var complete=true, normalA=1-burntQ;
+  if(normalA>0.01){
+    if(!drawLegFrame(g,set,lf,0,normalA))complete=false;
+    if(!drawLegFrame(g,set,lf,1,normalA))complete=false;
+    if(set.shell.naturalWidth){
+      g.globalAlpha=normalA; g.drawImage(set.shell,1,14.5,188,275); g.globalAlpha=1;
+    }else complete=false;
+    if(!drawAntennaFrame(g,set,af,normalA))complete=false;
+  }
+  if(burntQ>0.01){
+    var bc=getBurnt();
+    if(bc){g.globalAlpha=burntQ;g.drawImage(bc,0,0,190,300);g.globalAlpha=1;}
+    else complete=false;
+  }
+  /* never cache a half-loaded assembly: retry next frame */
+  bugCache.key=complete?key:'';
+  return c;
+}
 function drawBugSprite(){
-  /* crisp when gigantona (source near display size), cheaper
-     filtering at normal size where the HD source is 4-8x the
-     destination and already razor sharp */
-  try{ctx.imageSmoothingQuality=bug.size>1.7?'high':'medium'}catch(e){}
   var pulse=1+0.03*bug.growthPulse*Math.sin(bug.growthPulse*Math.PI);
   var held=bug.mode==='grab';
   var base=0.66*bug.size*pulse*(held?1.07:1); /* lifts toward the finger */
@@ -1427,22 +1613,8 @@ function drawBugSprite(){
   ctx.globalAlpha=held?0.55:1;
   ctx.drawImage(getShadow(),-10,80,210,210); ctx.restore();
   ctx.globalAlpha=1;
-  var burnt=burntAmount();
-  var normalA=1-burnt;
-  if(normalA>0.01){
-    if(IMG.legsL.naturalWidth){
-      /* nearest single frame; rest pose only once she has settled */
-      var lf=bug.legRest>0.5?0:1+(Math.round(bug.rleg)%49);
-      drawLegFrame(lf,0,normalA); drawLegFrame(lf,1,normalA);
-    }
-    var shell=S.cute?IMG.shellCute:IMG.shell;
-    if(shell.naturalWidth){ctx.globalAlpha=normalA;ctx.drawImage(shell,1,14.5,188,275);ctx.globalAlpha=1;}
-    drawAntennaFrame(Math.round(bug.rant)%125,normalA);
-  }
-  if(burnt>0.01){
-    var bc=getBurnt();
-    if(bc){ctx.globalAlpha=burnt;ctx.drawImage(bc,0,0,190,300);ctx.globalAlpha=1;}
-  }
+  var sprite=bugSpriteCanvas();
+  if(sprite)ctx.drawImage(sprite,0,0,190,300);
   ctx.restore();
 }
 
@@ -1456,6 +1628,7 @@ function drawBugSprite(){
    distance-driven legs), so variable dt is exact here. dt is
    clamped at 50ms so a hitch never teleports her, and positions
    are never rounded. */
+var flipUntil=0, bugCvPrev=null;
 function loop(ts){
   requestAnimationFrame(loop);
   var dt=lastTs?Math.min(0.05,Math.max(0.001,(ts-lastTs)/1000)):1/60;
@@ -1464,19 +1637,33 @@ function loop(ts){
      meant she could enter pinned at an edge and sit there (his
      recording). Frozen behind overlays, she resumes where she was. */
   advanceDesk(dt); /* slide completes even behind an overlay */
+  ensureSprites(); /* tier preload/swap as she grows or shrinks */
   /* alive in the game and walking over the instructions screen;
      frozen behind welcome/menu so she never enters pinned */
   if(state==='main'||state==='instructions')update(dt);
   bug.rx=bug.x; bug.ry=bug.y; bug.rangle=bug.angle;
   bug.rleg=bug.legPhase; bug.rant=bug.antFrame;
   bug.rwiggle=bug.wiggle; bug.rsquash=bug.squash;
-  draw();
+  /* v17: v16 repainted the whole 1170x2532 game canvas 60x/s
+     even under the splash, welcome and settled menu, where it
+     is hidden or fully covered — pure heat competing with the
+     flip animations. Draw only when she is actually visible:
+     in the game, or while a flip is revealing/covering her. */
+  var flipping=performance.now()<flipUntil;
+  if(state==='main'||flipping)draw();
   if(state==='instructions'){
+    /* clear only where she was last frame (her rotated extent
+       is ~132 design units at normal size), not the full
+       1170x2532 overlay canvas */
+    var sc=view.dpr*view.s, r=(140*bug.size+12)*sc;
     bugCtx.setTransform(1,0,0,1,0,0);
-    bugCtx.clearRect(0,0,bugCv.width,bugCv.height);
-    bugCtx.setTransform(view.dpr*view.s,0,0,view.dpr*view.s,0,0);
+    if(bugCvPrev)bugCtx.clearRect(bugCvPrev.x-bugCvPrev.r,bugCvPrev.y-bugCvPrev.r,
+                                   bugCvPrev.r*2,bugCvPrev.r*2);
+    else bugCtx.clearRect(0,0,bugCv.width,bugCv.height);
+    bugCvPrev={x:bug.rx*sc,y:bug.ry*sc,r:r};
+    bugCtx.setTransform(sc,0,0,sc,0,0);
     var mainCtx=ctx; ctx=bugCtx; drawBugSprite(); ctx=mainCtx;
-  }
+  }else bugCvPrev=null;
 }
 requestAnimationFrame(loop);
 
@@ -1503,6 +1690,8 @@ function show(id,flip){
     }
   });
   state=id||'main';
+  if(flip)flipUntil=performance.now()+1050; /* keep drawing under the flip */
+  if(state==='menu'||state==='welcome'){warmBgs();warmFxSoon();}
   cv.style.visibility=(state==='splash'||state==='welcome')?'hidden':'visible';
   bugCv.style.display=(state==='instructions')?'block':'none';
   if(state!=='main'){
@@ -1576,7 +1765,9 @@ $('instructions').addEventListener('pointerdown',function(e){
 });
 $('resetBtn').addEventListener('click',function(){
   customStart=null;customBg=null;idbDel('start');idbDel('bg');bgCache={};
+  var wasCute=S.cute;
   S.cute=true;S.sound=true;S.swipe=true;S.feed=true;S.size=1;
+  if(!wasCute)swapShell();
   bug.size=1;bug.sizeTarget=1;bug.growthPulse=0;
   crumbs.length=0;eatCrumb=null;
   saveSettings();syncMenu();refreshThumbs();
@@ -1593,7 +1784,22 @@ function syncMenu(){
   paintSwitch($('swSound'),S.sound);
   paintSwitch($('swSwipe'),S.swipe);
 }
-$('swCute').addEventListener('click',function(){initAudio();S.cute=!S.cute;paintSwitch(this,S.cute);saveSettings()});
+/* only the shell in use is resident: swap it in whichever
+   tiers exist, drop the caches built from the old one, and
+   rebuild the burnt sprite here in the menu, not mid-zap */
+function swapShell(){
+  ['md','hd'].forEach(function(tier){
+    var set=SPR[tier]; if(!set)return;
+    var old=set.shell;
+    set.shell=img('assets/'+(S.cute?'shell_cute':'shell')+(tier==='hd'?'_hd':'_md')+'.webp');
+    if(set.shell.decode)set.shell.decode().catch(function(){});
+    try{old.src='';}catch(e){}
+  });
+  bugCache.key=''; burntCache={}; warmFxSoon();
+}
+$('swCute').addEventListener('click',function(){
+  initAudio();S.cute=!S.cute;paintSwitch(this,S.cute);saveSettings();swapShell();
+});
 /* Calories = feeding on/off. Original switchHit: turning feeding off
    writes BugSize=1.0 back to iBugSizeKey, so she shrinks to normal. */
 $('swFeed').addEventListener('click',function(){
@@ -1841,6 +2047,7 @@ window.__ibug={bug:bug,crumbs:crumbs,settings:S,
   get mouth(){return mouthPos()},
   get smokeAlpha(){return bug.mode==='shock'?smokeAlpha(bug.t):0},
   get hasStartPhoto(){return !!customStart},get hasBgPhoto(){return !!customBg},
+  get spriteTier(){return SPR.tier},get bugCacheKey(){return bugCache.key},
   openMenu:openMenu,show:show,startShock:startShock,cornerTap:cornerTap,goWelcome:goWelcome,
   tilt:tilt,onOrientation:onOrientation,startTiltCalibration:startTiltCalibration,
   view:view,standalone:STANDALONE,resize:resize,
