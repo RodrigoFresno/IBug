@@ -264,10 +264,10 @@ var IMG={
      v17: created lazily by warmBgs() at the menu, not at launch. */
   inside:null,
   crumb:img('assets/crumb.webp')
-  /* v15 zap/smoke are drawn live (procedural lightning + smoke
-     puffs, same violet-blue plasma): the v14 extracted bolt/smoke
-     atlases read on his phone as a small sprite blown up, which
-     he rejected. The atlas files stay in the package unused. */
+  /* v22: the zap bolt is the approved plasma sprite sequence
+     (raio-plasma-01..08, etapa 2: "nossa está perfeito"), loaded
+     lazily by loadPlasma() in the menu; smoke is drawn live.
+     The old v14 bolt/smoke atlases stay in the package unused. */
 };
 var customStart=null, customBg=null; // Image objects from Photos (his screenshot lives only on the device)
 /* warm both desk backgrounds as soon as they exist (see warmBgs) */
@@ -525,7 +525,64 @@ var shockTimer=1.1; // seconds until the next zap while on the board
    new size persists (iBugSizeKey). */
 var SHOCK_DUR=3.25, BOLT_END=0.78, SMOKE_BORN=0.52, SMOKE_FULL=0.86,
     BURNT_IN=1.55, SHRINK_AT=1.78, BURNT_OUT=2.95, SHRINK_KEEP=0.45;
-var smokePuffs=[], boltSeed=0;
+var smokePuffs=[], boltSeed=0, boltFrameOff=0;
+/* v22 (etapa 3, sprite aprovado "nossa está perfeito"): the bolt
+   is the plasma sprite sequence raio-plasma-01..08 with its OWN
+   animation — frames flicker in a jumping order so the column
+   changes shape every ~58ms, never a still image stretched.
+   Loaded in the menu (warmFx) so the first zap already has it;
+   until then drawBolt falls back to the v21 procedural arc. */
+var plasmaFrames=[], plasmaReady=0, plasmaLoading=false;
+function loadPlasma(){
+  if(plasmaLoading||plasmaFrames.length)return;
+  plasmaLoading=true;
+  for(var i=1;i<=8;i++){
+    var im=new Image();
+    im.onload=function(){plasmaReady++;};
+    im.src='assets/raio-plasma-0'+i+'.webp';
+    if(im.decode)im.decode().then(function(){},function(){});
+    plasmaFrames.push(im);
+  }
+}
+/* Holding her inside the phone (his order): continuous shock —
+   strike after strike from different parts, she blackens, and
+   the smoke coming off her fills the WHOLE screen while the
+   finger stays; releasing lets it dissipate over the burnt
+   tremble. boltClock is the time inside the current strike
+   (bug.t keeps the tap/auto timeline), smokeFill 0..1 is how
+   full of smoke the screen is. */
+var shockHold=false, holdT=0, boltClock=0, smokeFill=0,
+    holdShrinkAt=0, holdBurntBase=0;
+function boltActive(){
+  return bug.mode==='shock'&&(shockHold?boltClock<BOLT_END:bug.t<BOLT_END);
+}
+/* Smoke style he picks from the folha de fumacinha (v22):
+   1 filetes finos, 2 nuvem suave, 3 espirais, 4 brasinha+filetes,
+   5 véu, 6 completa (filetes+nuvem+brasinha+véu) — the default
+   implemented here; swapping is this one number. */
+var SMOKE_STYLE=6;
+/* Tickle (his order, the instructions' "faça cócegas no inseto"):
+   rubbing/dragging the finger ON her — joaninha or barata, in
+   the game or on the instructions screen — makes her squirm
+   with the Tickle reaction and sound for as long as the finger
+   keeps rubbing her. A still hold still grabs her (home) or
+   shocks her (inside); a drag that leaves her decisively still
+   swipes. tickleHeld is true while a finger is rubbing her. */
+var tickleHeld=false, tickleSoundAt=0;
+function tickleRub(x,y,speed){
+  if(bug.mode==='shock'||bug.mode==='grab')return;
+  if(bug.mode!=='tickle'){bug.mode='tickle';bug.t=0;bug.target=null;}
+  tickleHeld=true;
+  bug.flinch=1;
+  bug.squashV-=Math.min(2.2,0.7+speed*0.012);
+  var now=performance.now();
+  if(now-tickleSoundAt>420){tickleSoundAt=now;play('tickle');}
+}
+function tickleEnd(){
+  if(!tickleHeld)return;
+  tickleHeld=false;
+  if(bug.mode==='tickle'){bug.mode='relax';bug.t=0;bug.wiggle=0;play('relax');}
+}
 /* v19 (his test): the bolt no longer comes from above. It is born
    on some part of the circuit itself — chip, connector, battery
    edge, Taptic, speaker, a screw — any part in there, picked at
@@ -557,20 +614,33 @@ var boltSrc=null, boltSrcName='';
    different pin/edge. */
 var boltRecent=[];
 function pickBoltSource(){
-  /* any part of the circuit, but far enough from her that the
-     arc reads as a jump across the board, never a stub on top
-     of her; if she is gigantona covering most of the screen,
-     the farthest part wins */
-  var far=[],best=null,bestD=-1;
+  /* v22 (his order): scale by distance — sometimes the part is
+     NEAR her and the plasma comes out pequenininho, sometimes
+     FAR and it comes out maior covering the whole path. So the
+     pool is sometimes the near parts (just outside her body),
+     sometimes the far ones, never the same place twice (the
+     last three origins stay banned either way). If she is
+     gigantona covering most of the screen, the farthest part
+     wins. */
+  var near=[],far=[],all=[],best=null,bestD=-1;
+  var minD=Math.max(66,44*bug.size);
   for(var i=0;i<BOLT_SOURCES.length;i++){
     var s=BOLT_SOURCES[i], sx=s.x*320, sy=s.y*view.h;
     var d=Math.hypot(sx-bug.x,sy-bug.y);
-    if(d>bestD){bestD=d;best={x:sx,y:sy,n:s.n};}
-    if(d>=150)far.push({x:sx,y:sy,n:s.n});
+    var e={x:sx,y:sy,n:s.n};
+    if(d>bestD){bestD=d;best=e;}
+    if(d>=minD){all.push(e); if(d<195)near.push(e); else far.push(e);}
   }
-  var pool=far.length?far:[best];
+  var pool;
+  if(near.length&&(!far.length||Math.random()<0.38))pool=near;
+  else pool=far.length?far:all;
+  if(!pool.length)pool=[best];
   var fresh=pool.filter(function(p){return boltRecent.indexOf(p.n)<0;});
   if(fresh.length)pool=fresh;
+  else{
+    fresh=all.filter(function(p){return boltRecent.indexOf(p.n)<0;});
+    if(fresh.length)pool=fresh;
+  }
   var pick;
   if(boltSrc&&pool.length>1){
     /* prefer the half of the pool farthest from the last origin */
@@ -587,6 +657,7 @@ function pickBoltSource(){
   boltSrc={x:pick.x+(Math.random()-0.5)*11,
            y:pick.y+(Math.random()-0.5)*16};
   boltSrcName=pick.n;
+  boltFrameOff=(Math.random()*8)|0; /* plasma flicker starts anywhere */
 }
 /* The circuit (zap/smoke) only exists once she is settled inside:
    never during the slide, in either direction. */
@@ -676,28 +747,60 @@ function makeSmokePuffs(){
       aMax:core?0.72:0.42+Math.random()*0.3
     });
   }
-  /* thin wisps off the burnt shell while she trembles/shrinks */
-  for(var j=0;j<9;j++){
-    smokePuffs.push({
-      birth:1.95+j*0.11+Math.random()*0.05, life:0.8+Math.random()*0.4,
-      x0:bug.x+(Math.random()-0.5)*36*bs, y0:bug.y-14*bs,
-      vx:(Math.random()-0.5)*12, vy:-(38+Math.random()*30),
-      s0:10*bs, s1:44*bs, rot:Math.random()*6.28,
-      vr:(Math.random()-0.5)*1.2, seed:Math.random()*6.28,
-      variant:(Math.random()*3)|0, aMax:0.34
-    });
-  }
+  /* v22: the fumacinha off the burnt shell is the live particle
+     emitter below (filetes around her WHOLE body, his order),
+     not the nine pre-rolled wisps that only rose off her top. */
 }
 function startShock(vx,vy){
   if(state!=='main'||!onCircuit()||deskAnim>0||bug.mode==='shock'||bug.mode==='grab')return;
   bug.mode='shock'; bug.t=0; bug.target=null; bug.shrunk=false;
+  shockHold=false; holdT=0; boltClock=0;
   bug.vx=(vx||0)*0.32; bug.vy=(vy||0)*0.32;
   shockTimer=4.5+Math.random()*4;
   boltSeed=(Math.random()*1e9)|0; pickBoltSource(); makeSmokePuffs();
+  loadPlasma();
   playShock();
+}
+/* Finger held on her inside the phone: the shock does not end —
+   strike after strike, each born in a different part, smoke
+   pouring off her until the screen is full of it. Engages from
+   rest (starts a zap and keeps it going) or mid-zap (extends
+   the zap already running). */
+function startHoldShock(){
+  if(state!=='main'||!onCircuit()||deskAnim>0||bug.mode==='grab')return false;
+  if(bug.mode!=='shock')startShock();
+  if(bug.mode!=='shock')return false;
+  holdBurntBase=burntAmount();
+  shockHold=true; holdT=0; holdShrinkAt=SHRINK_AT;
+  if(bug.t>BOLT_END){ /* she was already smoking: strike again */
+    boltClock=0; boltSeed=(Math.random()*1e9)|0;
+    pickBoltSource(); playShock();
+  }else boltClock=bug.t;
+  return true;
+}
+/* Finger leaves: bolt stops, the smoke she filled the screen
+   with dissipates over the burnt tremble, colours come back. */
+function endHoldShock(){
+  if(!shockHold)return;
+  shockHold=false;
+  if(bug.mode==='shock'){
+    bug.t=holdT>1.0?BURNT_IN+0.4:BURNT_IN+0.15;
+    bug.shrunk=true; /* the hold already counted as the zap */
+  }
+  shockTimer=4.5+Math.random()*4;
+}
+function applyShrink(){
+  if(bug.sizeTarget>1){
+    var ns=1+(bug.sizeTarget-1)*SHRINK_KEEP;
+    if(ns<1.18)ns=1;
+    bug.sizeTarget=Math.round(ns*100)/100;
+    S.size=bug.sizeTarget; saveSettings();
+    bug.squashV-=1.1;
+  }
 }
 function cancelShock(){
   if(bug.mode==='shock'){bug.mode='idle';bug.t=0;bug.wiggle=0;bug.rest=0.3;bug.vx=0;bug.vy=0;}
+  shockHold=false; smokeFill=0; smokeParts.length=0;
   stopShockSound();
 }
 /* ---------- tilt pipeline (anti-trepidação) ----------
@@ -901,6 +1004,7 @@ function update(dt){
     shockTimer-=dt;
     if(shockTimer<=0)startShock();
   }
+  updateSmoke(dt); /* fumacinha emitter + screen-fill smoke */
   bug.t+=dt;
   /* slow organic tempo: cruise speed, sway and antenna rate all
      breathe on incommensurate periods, so no mechanical pattern
@@ -991,7 +1095,24 @@ function update(dt){
     }
   }else if(bug.mode==='tickle'||bug.mode==='ouch'||bug.mode==='shake'||bug.mode==='relax'||bug.mode==='shock'){
     var dur=bug.mode==='relax'?0.85:(bug.mode==='shake'?0.95:(bug.mode==='shock'?SHOCK_DUR:(bug.mode==='ouch'?0.68:0.72)));
-    if(bug.mode==='shock'){
+    if(bug.mode==='shock'&&shockHold){
+      /* held inside: strike after strike, each born in a
+         different part of the circuit; she blackens and the
+         smoke off her fills the screen (updateSmoke). The
+         shrink lands in plain sight and again every ~3.2s of
+         holding, like zap after zap. */
+      holdT+=dt; boltClock+=dt;
+      if(boltClock>BOLT_END+0.14){
+        boltClock=0; boltSeed=(Math.random()*1e9)|0;
+        pickBoltSource(); playShock();
+      }
+      if(holdT>=holdShrinkAt){applyShrink();holdShrinkAt+=3.2;}
+      bug.wiggle=boltClock<BOLT_END
+        ?Math.sin(holdT*74)*0.06
+        :Math.sin(holdT*47)*0.032+Math.sin(holdT*31+2)*0.018;
+      bug.vx*=Math.exp(-dt*6); bug.vy*=Math.exp(-dt*6);
+      bug.x+=bug.vx*dt; bug.y+=bug.vy*dt;
+    }else if(bug.mode==='shock'){
       if(bug.t<BOLT_END){
         /* bolt on her: violent electric shake */
         bug.wiggle=Math.sin(bug.t*74)*0.06*Math.sin(Math.PI*Math.min(1,bug.t/BOLT_END));
@@ -1007,14 +1128,14 @@ function update(dt){
       /* shrink starts as the smoke thins, in plain sight */
       if(!bug.shrunk&&bug.t>=SHRINK_AT){
         bug.shrunk=true;
-        if(bug.sizeTarget>1){
-          var ns=1+(bug.sizeTarget-1)*SHRINK_KEEP;
-          if(ns<1.18)ns=1;
-          bug.sizeTarget=Math.round(ns*100)/100;
-          S.size=bug.sizeTarget; saveSettings();
-          bug.squashV-=1.1;
-        }
+        applyShrink();
       }
+    }else if(bug.mode==='tickle'&&tickleHeld){
+      /* finger rubbing her: she squirms the whole time, legs
+         churning, never settling until the finger leaves */
+      bug.wiggle=Math.sin(bug.t*34)*0.15+Math.sin(bug.t*23+1.3)*0.07;
+      bug.vx*=Math.exp(-dt*7); bug.vy*=Math.exp(-dt*7);
+      bug.x+=bug.vx*dt; bug.y+=bug.vy*dt;
     }else{
       var fr=bug.mode==='relax'?8:30;
       bug.wiggle=Math.sin(bug.t*fr)*(bug.mode==='relax'?0.045:0.2)*Math.pow(1-bug.t/dur,0.7);
@@ -1022,7 +1143,7 @@ function update(dt){
       var damp=Math.exp(-dt*(bug.mode==='relax'?6:3.2));
       bug.vx*=damp; bug.vy*=damp;
     }
-    if(bug.t>dur){
+    if(bug.t>dur&&!shockHold&&!(bug.mode==='tickle'&&tickleHeld)){
       var wasShock=bug.mode==='shock';
       bug.mode='idle';bug.t=0;bug.wiggle=0;bug.rest=0.45+Math.random()*1.1;
       if(wasShock){bug.rest=0.05;pickTarget();}
@@ -1133,7 +1254,7 @@ function update(dt){
   bug.bob+=dist*0.5;
   var churn=0;
   if(bug.mode==='grab')churn=118; /* desperate paddling while held */
-  else if(bug.mode==='shock'&&bug.t<BOLT_END)churn=96;
+  else if(boltActive())churn=96;
   else if(bug.mode==='shock'&&bug.t>=BURNT_IN&&bug.t<BURNT_OUT)churn=17; /* weak burnt tremble */
   else if(bug.mode==='tickle'||bug.mode==='ouch'||bug.mode==='shake')churn=52;
   else if(bug.mode==='eat')churn=38;
@@ -1156,7 +1277,7 @@ function update(dt){
   }
   var antRate;
   if(bug.mode==='grab')antRate=148; /* antennae flailing while held */
-  else if(bug.mode==='shock'&&bug.t<BOLT_END)antRate=128;
+  else if(boltActive())antRate=128;
   else if(bug.mode==='shock'&&bug.t>=BURNT_IN)antRate=7; /* drooped, barely moving */
   else antRate=(churn?66:(moving?28+bug.speed*0.42:16))*(1+0.16*Math.sin(bug.tempo*1.71+0.6))+bug.flinch*70;
   bug.antFrame=(bug.antFrame+dt*antRate)%125;
@@ -1242,7 +1363,8 @@ function warmFxSoon(){
 }
 function warmFx(){
   try{
-    if(!puffSprites)makePuffSprites();
+    loadPlasma(); /* 8 plasma frames decoded before the first zap */
+    makeSmokeSprites(); /* puffs + wisps + spirals + veil + ember */
     var set=spr();
     if(set&&set.ready&&set.shell.naturalWidth)getBurnt();
     else if(warmFxTries++<8){clearTimeout(warmFxTimer);warmFxTimer=setTimeout(warmFx,600);}
@@ -1354,11 +1476,90 @@ function boltTarget(){
   var ca=Math.cos(a), sa=Math.sin(a);
   return{x:bug.rtx+lx*ca-ly*sa, y:bug.rty+lx*sa+ly*ca};
 }
+/* v22: the approved plasma sprite, animated. The 8 frames
+   flicker in a jumping order (step 3, random start, mirrored
+   on some strikes) every ~58ms, so the column has its own
+   animation — shape changing like the original, never a still
+   stretched. It is born straight out of the circuit part (tip
+   buried a little in the component, no bolinha) and its far
+   tip is planted in the centre of her body. SCALE BY DISTANCE
+   (his order): near part = pequenininho (short and thin), far
+   part = maior (long, fat column covering the whole path).
+   Thin crawl filaments + fine sparks at both contacts keep
+   the v21 read: arcing out of the part, discharging over her
+   shell — still no circle anywhere. */
+function drawBoltPlasma(bt){
+  var bucket=Math.floor(bt/0.058);
+  var idx=(boltFrameOff+bucket*3)%8;
+  var im=plasmaFrames[idx];
+  if(!im||!im.naturalWidth){
+    for(var k=0;k<8;k++){if(plasmaFrames[k]&&plasmaFrames[k].naturalWidth){im=plasmaFrames[k];break;}}
+    if(!im||!im.naturalWidth)return false;
+  }
+  var env=smoothstep(0,0.03,bt)*(1-smoothstep(BOLT_END-0.14,BOLT_END,bt));
+  if(env<=0.003)return true;
+  var rnd=boltRand(boltSeed+bucket*7919);
+  var flick=0.78+0.22*rnd();
+  if(rnd()<0.12)flick*=0.5; /* occasional dip, like a real arc */
+  var tgt=boltTarget(), tx=tgt.x, ty=tgt.y; /* planted in her body */
+  var sx=boltSrc?boltSrc.x:tx, sy=boltSrc?boltSrc.y:0;
+  var dx=tx-sx, dy=ty-sy, dist=Math.hypot(dx,dy)||1;
+  var width=Math.max(46,Math.min(202,26+dist*0.34))*(0.94+rnd()*0.14);
+  var extTop=dist*0.045+5, len=dist+extTop+dist*0.05+9;
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  ctx.translate(sx,sy);
+  ctx.rotate(Math.atan2(-dx,dy)); /* sprite +y aims at her body */
+  ctx.scale((boltSeed&1)?-1:1,1);
+  ctx.globalAlpha=env*flick;
+  ctx.drawImage(im,-width/2,-extTop,width,len);
+  ctx.globalAlpha=1;
+  ctx.restore();
+  /* contact crawls + sparks, no bolinha at either end */
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  var bs=Math.min(2.2,bug.size);
+  var nc=2+((rnd()*2)|0);
+  for(var c2=0;c2<nc;c2++){
+    var ca=rnd()*Math.PI*2, cl=12+rnd()*22;
+    var crawl=boltPath(rnd,sx,sy,sx+Math.cos(ca)*cl,sy+Math.sin(ca)*cl,6);
+    strokePath(crawl,4.5,'rgba(140,112,255,0.4)',env*flick*0.8);
+    strokePath(crawl,1.8,'rgba(230,238,255,0.95)',env*flick);
+  }
+  var ns2=2+((rnd()*2)|0);
+  for(var c3=0;c3<ns2;c3++){
+    var sa2=rnd()*Math.PI*2, sl=(10+rnd()*16)*bs;
+    var shellCrawl=boltPath(rnd,tx,ty,tx+Math.cos(sa2)*sl,ty+Math.sin(sa2)*sl,6*bs);
+    strokePath(shellCrawl,4,'rgba(140,112,255,0.45)',env*flick*0.85);
+    strokePath(shellCrawl,1.7,'rgba(235,242,255,0.95)',env*flick);
+  }
+  ctx.strokeStyle='rgba(226,234,255,0.9)'; ctx.lineWidth=1.2; ctx.lineCap='round';
+  for(var sp=0;sp<10;sp++){
+    var fromSrc=sp>=5;
+    var cx0=fromSrc?sx:tx, cy0=fromSrc?sy:ty;
+    var ang=rnd()*Math.PI*2, r0=fromSrc?1+rnd()*5:2+rnd()*7*bs,
+        r1=r0+(fromSrc?6+rnd()*12:5+rnd()*10);
+    ctx.globalAlpha=env*flick*(0.5+rnd()*0.5);
+    ctx.beginPath();
+    ctx.moveTo(cx0+Math.cos(ang)*r0,cy0+Math.sin(ang)*r0);
+    ctx.lineTo(cx0+Math.cos(ang)*r1,cy0+Math.sin(ang)*r1);
+    ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+  ctx.restore();
+  return true;
+}
 function drawBolt(){
-  if(bug.t>BOLT_END)return;
-  var env=smoothstep(0,0.03,bug.t)*(1-smoothstep(BOLT_END-0.14,BOLT_END,bug.t));
+  var bt=shockHold?boltClock:bug.t;
+  if(bt>BOLT_END)return;
+  if(plasmaReady>0&&drawBoltPlasma(bt))return;
+  drawBoltProcedural(bt); /* v21 arc until the sprites land */
+}
+function drawBoltProcedural(bt){
+  if(bt>BOLT_END)return;
+  var env=smoothstep(0,0.03,bt)*(1-smoothstep(BOLT_END-0.14,BOLT_END,bt));
   if(env<=0.003)return;
-  var bucket=Math.floor(bug.t/0.045);
+  var bucket=Math.floor(bt/0.045);
   var rnd=boltRand(boltSeed+bucket*7919);
   var flick=0.72+0.28*rnd();
   if(rnd()<0.14)flick*=0.45; /* occasional dip, like a real arc */
@@ -1496,6 +1697,237 @@ function makePuffSprites(){
     puffSprites.push(c);
   }
 }
+/* ---- v22 fumacinha: live particles around her WHOLE body ----
+   His order: "melhora a fumacinha saindo em volta dela" — thin
+   filetes rising off the sides, bottom and top of the burnt
+   body, not only off her back; and holding her inside, MUITA
+   fumaça pouring off her until the screen is full. One emitter,
+   five particle kinds, mixed by SMOKE_STYLE (the folha de
+   fumacinha he picks from; 6 completa is the default). All
+   sprites pre-rendered once, no shadowBlur, capped count. */
+var smokeParts=[], smokeEmitAcc=0, smokeClock=0;
+var wispSprites=null, spiralSprites=null, veilSprite=null, emberSprite=null;
+var SMOKE_STYLES={
+  1:[['wisp',1]],
+  2:[['puff',1]],
+  3:[['spiral',0.72],['wisp',0.28]],
+  4:[['wisp',0.68],['ember',0.32]],
+  5:[['veil',0.55],['wisp',0.45]],
+  6:[['wisp',0.52],['puff',0.26],['ember',0.12],['veil',0.10]]
+};
+function makeSmokeSprites(){
+  if(wispSprites)return;
+  if(!puffSprites)makePuffSprites();
+  wispSprites=[]; spiralSprites=[];
+  for(var v=0;v<4;v++){
+    /* filete: a soft S strand, thin at the root, dissolving up */
+    var c=document.createElement('canvas'); c.width=160; c.height=320;
+    var g=c.getContext('2d');
+    var rnd=boltRand(987654+v*13579);
+    var sway=14+rnd()*16, ph=rnd()*6.28;
+    for(var pass=0;pass<2;pass++){
+      for(var i=0;i<44;i++){
+        var f=i/43, y=312-f*296;
+        var x=80+Math.sin(ph+f*4.4)*sway*f+(rnd()-0.5)*5;
+        var r=(pass?5:9)+f*(pass?13:24);
+        var a=Math.sin(Math.PI*Math.min(1,0.12+f*0.95))*(pass?0.16:0.10);
+        var grd=g.createRadialGradient(x,y,0,x,y,r);
+        var col=pass?'214,222,240':'96,104,128';
+        grd.addColorStop(0,'rgba('+col+','+a+')');
+        grd.addColorStop(1,'rgba('+col+',0)');
+        g.fillStyle=grd;
+        g.beginPath(); g.arc(x,y,r,0,Math.PI*2); g.fill();
+      }
+    }
+    wispSprites.push(c);
+  }
+  for(var v2=0;v2<3;v2++){
+    /* espiral: a curl of smoke, soft dots along a spiral */
+    var c2=document.createElement('canvas'); c2.width=192; c2.height=192;
+    var g2=c2.getContext('2d');
+    var rnd2=boltRand(24680+v2*97531);
+    var dir=v2%2?1:-1;
+    for(var j=0;j<52;j++){
+      var f2=j/51, ang=dir*f2*9.4+rnd2()*0.2, rr=6+f2*74;
+      var x2=96+Math.cos(ang)*rr, y2=96+Math.sin(ang)*rr*0.92;
+      var r2=7+f2*20;
+      var a2=(1-f2*0.75)*0.13;
+      var grd2=g2.createRadialGradient(x2,y2,0,x2,y2,r2);
+      grd2.addColorStop(0,'rgba(206,214,234,'+a2+')');
+      grd2.addColorStop(1,'rgba(206,214,234,0)');
+      g2.fillStyle=grd2;
+      g2.beginPath(); g2.arc(x2,y2,r2,0,Math.PI*2); g2.fill();
+    }
+    spiralSprites.push(c2);
+  }
+  /* véu: one huge soft sheet of haze */
+  var vc=document.createElement('canvas'); vc.width=256; vc.height=256;
+  var vg=vc.getContext('2d');
+  var vrnd=boltRand(112233);
+  for(var vi=0;vi<20;vi++){
+    var va=vrnd()*6.28, vd=Math.pow(vrnd(),0.7)*62;
+    var vx=128+Math.cos(va)*vd, vy=128+Math.sin(va)*vd*0.85, vr=44+vrnd()*58;
+    var vgrd=vg.createRadialGradient(vx,vy,0,vx,vy,vr);
+    vgrd.addColorStop(0,'rgba(198,206,228,0.10)');
+    vgrd.addColorStop(1,'rgba(198,206,228,0)');
+    vg.fillStyle=vgrd;
+    vg.beginPath(); vg.arc(vx,vy,vr,0,Math.PI*2); vg.fill();
+  }
+  veilSprite=vc;
+  /* brasinha: dull ember glow */
+  var ec=document.createElement('canvas'); ec.width=48; ec.height=48;
+  var eg=ec.getContext('2d');
+  var egrd=eg.createRadialGradient(24,24,0,24,24,24);
+  egrd.addColorStop(0,'rgba(255,236,200,1)');
+  egrd.addColorStop(0.25,'rgba(255,160,60,0.85)');
+  egrd.addColorStop(0.6,'rgba(220,80,20,0.35)');
+  egrd.addColorStop(1,'rgba(180,50,10,0)');
+  eg.fillStyle=egrd; eg.fillRect(0,0,48,48);
+  emberSprite=ec;
+}
+/* a point on her body perimeter (sides, bottom, top — the
+   whole volta dela), in world units, riding her angle/size */
+function bodyPerimeterPoint(){
+  var th=Math.random()*Math.PI*2;
+  var lx=-0.7+Math.cos(th)*50, ly=30+Math.sin(th)*74;
+  var base=0.66*bug.size;
+  var ca=Math.cos(bug.angle), sa=Math.sin(bug.angle);
+  return{x:bug.x+(lx*ca-ly*sa)*base, y:bug.y+(lx*sa+ly*ca)*base};
+}
+function spawnSmoke(kind,fill){
+  if(smokeParts.length>150)return;
+  var p=bodyPerimeterPoint();
+  var bs=Math.min(1.7,0.7+0.38*bug.size);
+  var outx=(p.x-bug.x), outy=(p.y-bug.y);
+  var od=Math.hypot(outx,outy)||1; outx/=od; outy/=od;
+  var q={kind:kind,x:p.x,y:p.y,age:0,seed:Math.random()*6.28,
+         variant:(Math.random()*4)|0,fill:!!fill,
+         rot:(Math.random()-0.5)*0.5,vr:(Math.random()-0.5)*0.7};
+  if(kind==='wisp'){
+    q.life=1.7+Math.random()*1.1;
+    q.vx=outx*9+(Math.random()-0.5)*10;
+    q.vy=-(36+Math.random()*32)*(fill?1.7:1);
+    q.s0=(15+Math.random()*11)*bs; q.s1=q.s0*(2.1+Math.random()*0.9);
+    q.aMax=fill?0.62:0.52;
+  }else if(kind==='puff'){
+    q.life=2.0+Math.random()*1.3;
+    q.vx=outx*(fill?26:10)+(Math.random()-0.5)*16;
+    q.vy=-(28+Math.random()*36)*(fill?1.8:1);
+    q.s0=(32+Math.random()*26)*bs; q.s1=Math.min(235,q.s0*(2.4+Math.random()*1.1)*(fill?1.5:1));
+    q.aMax=fill?0.44:0.34; q.variant=(Math.random()*3)|0;
+  }else if(kind==='spiral'){
+    q.life=1.9+Math.random()*1.1;
+    q.vx=outx*8+(Math.random()-0.5)*8;
+    q.vy=-(32+Math.random()*28)*(fill?1.7:1);
+    q.s0=(30+Math.random()*17)*bs; q.s1=q.s0*(2.0+Math.random()*0.7);
+    q.aMax=0.55; q.vr=(Math.random()<0.5?-1:1)*(0.55+Math.random()*0.6);
+    q.variant=(Math.random()*3)|0;
+  }else if(kind==='ember'){
+    q.life=0.7+Math.random()*0.8;
+    q.vx=outx*16+(Math.random()-0.5)*26;
+    q.vy=-(58+Math.random()*74)*(fill?1.4:1);
+    q.s0=3.4+Math.random()*3.4; q.s1=q.s0*0.55;
+    q.aMax=0.95;
+  }else{ /* veil */
+    q.life=2.8+Math.random()*1.6;
+    q.vx=outx*(fill?20:7)+(Math.random()-0.5)*10;
+    q.vy=-(15+Math.random()*19)*(fill?1.9:1);
+    q.s0=(86+Math.random()*58)*bs; q.s1=Math.min(345,q.s0*(2.0+Math.random()*0.8));
+    q.aMax=fill?0.30:0.20; q.vr=(Math.random()-0.5)*0.24;
+  }
+  smokeParts.push(q);
+}
+function pickSmokeKind(){
+  var mix=SMOKE_STYLES[SMOKE_STYLE]||SMOKE_STYLES[6];
+  var r=Math.random(), acc=0;
+  for(var i=0;i<mix.length;i++){acc+=mix[i][1]; if(r<=acc)return mix[i][0];}
+  return mix[0][0];
+}
+function updateSmoke(dt){
+  smokeClock+=dt;
+  /* screen fills while held, dissipates after release */
+  var target=shockHold?1:0;
+  smokeFill+=(target-smokeFill)*(1-Math.exp(-dt/(shockHold?0.62:0.72)));
+  if(!shockHold&&smokeFill<0.004)smokeFill=0;
+  var rate=0;
+  if(bug.mode==='shock'&&deskAnim<=0){
+    if(shockHold)rate=82; /* muita fumaça saindo dela */
+    else if(bug.t>0.55&&bug.t<3.05)
+      rate=16*(1-smoothstep(2.65,3.05,bug.t))*smoothstep(0.55,1.0,bug.t);
+  }
+  smokeEmitAcc+=rate*dt;
+  while(smokeEmitAcc>=1){
+    smokeEmitAcc-=1;
+    spawnSmoke(pickSmokeKind(),shockHold);
+  }
+  for(var i=smokeParts.length-1;i>=0;i--){
+    var p=smokeParts[i];
+    p.age+=dt;
+    if(p.age>=p.life){smokeParts.splice(i,1);continue;}
+    p.x+=(p.vx+Math.sin(p.age*2.3+p.seed)*11)*dt;
+    p.y+=p.vy*dt;
+    p.vy=Math.max(-190,p.vy-9*dt); /* rises, gently accelerating */
+    if(p.fill){ /* spread out to the corners as it fills */
+      p.vx+=(p.x-bug.x)*0.10*dt;
+      p.vy+=(p.y-bug.y)*0.045*dt;
+    }
+    p.rot+=p.vr*dt;
+  }
+}
+function drawSmokeParts(){
+  if(!smokeParts.length)return;
+  makeSmokeSprites();
+  for(var i=0;i<smokeParts.length;i++){
+    var p=smokeParts[i], f=p.age/p.life;
+    var a=p.aMax*Math.pow(Math.sin(Math.PI*Math.min(1,f*1.07)),0.75);
+    if(a<=0.004)continue;
+    var size=p.s0+(p.s1-p.s0)*(1-Math.pow(1-f,2.0));
+    ctx.save();
+    ctx.translate(p.x,p.y);
+    if(p.kind==='wisp'){
+      ctx.rotate(p.rot+Math.sin(p.age*1.9+p.seed)*0.16);
+      ctx.globalAlpha=a;
+      ctx.drawImage(wispSprites[p.variant%4],-size/2,-size*2.05,size,size*2.05);
+    }else if(p.kind==='ember'){
+      ctx.globalCompositeOperation='lighter';
+      ctx.globalAlpha=a*(0.6+0.4*Math.sin(p.age*42+p.seed*7));
+      ctx.drawImage(emberSprite,-size*1.35,-size*1.35,size*2.7,size*2.7);
+    }else{
+      ctx.rotate(p.rot);
+      ctx.globalAlpha=a;
+      var spr=p.kind==='puff'?puffSprites[p.variant%3]
+             :(p.kind==='spiral'?spiralSprites[p.variant%3]:veilSprite);
+      ctx.drawImage(spr,-size/2,-size/2,size,size);
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha=1;
+}
+/* the held smoke taking the whole screen: a fog wash plus
+   drifting veil sheets, densest as smokeFill -> 1, all of it
+   read as coming off her (the emitter above) */
+function drawSmokeFill(){
+  if(smokeFill<=0.01)return;
+  makeSmokeSprites();
+  ctx.save();
+  ctx.globalAlpha=smokeFill*0.32;
+  ctx.fillStyle='rgb(166,176,204)';
+  ctx.fillRect(0,0,320,view.h);
+  for(var i=0;i<7;i++){
+    var gx=((i*137)%320)+Math.sin(smokeClock*0.35+i*1.7)*26;
+    var gy=((i*211)%Math.max(320,view.h))-((smokeClock*(9+i*3))%(view.h+260))+130;
+    if(gy<-150)gy+=view.h+260;
+    var gs=270+((i*67)%150);
+    ctx.globalAlpha=smokeFill*0.60;
+    ctx.save();
+    ctx.translate(gx,gy);
+    ctx.rotate(i*1.13+smokeClock*0.05*(i%2?1:-1));
+    ctx.drawImage(veilSprite,-gs/2,-gs/2,gs,gs);
+    ctx.restore();
+  }
+  ctx.restore();
+  ctx.globalAlpha=1;
+}
 function smokeAlpha(t){
   if(t<SMOKE_BORN)return 0;
   return smoothstep(SMOKE_BORN,SMOKE_FULL,t)*(1-smoothstep(2.05,2.45,t));
@@ -1523,13 +1955,18 @@ function drawSmoke(){
   ctx.globalAlpha=1;
 }
 function drawShockOverlay(){
-  if(bug.mode!=='shock'||deskAnim>0)return; /* never over the slide */
-  /* v21: the luminous disc that used to burst under her as the
-     smoke was born is gone too — a big circular glow on her is
-     the bola he rejected, whatever phase it belongs to. The
-     smoke plume itself carries that moment. */
-  drawSmoke(); /* smoke over her, bolt over the smoke */
-  drawBolt();
+  if(deskAnim>0)return; /* never over the slide */
+  if(bug.mode!=='shock'&&!smokeParts.length&&smokeFill<=0.01)return;
+  /* v21: no luminous disc under her — a big circular glow on
+     her is the bola he rejected, whatever phase it belongs to.
+     v22: burst plume, then the screen-fill fog, then the
+     fumacinha particles around her body, bolt over it all.
+     Particles/fog keep drawing after the shock ends while
+     they dissipate. */
+  if(bug.mode==='shock')drawSmoke();
+  drawSmokeFill();
+  drawSmokeParts();
+  if(bug.mode==='shock')drawBolt();
 }
 /* ONE sharp sprite frame at a time. v12 crossfaded neighbouring
    leg/antenna frames drawing BOTH near-opaque, which left the
@@ -1594,25 +2031,27 @@ function getBurnt(){
       var a=d[i+3]; if(!a)continue;
       var r=d[i],gg=d[i+1],b=d[i+2];
       var lum=0.34*r+0.5*gg+0.16*b;
-      /* toasted: keep a whisper of the original colour under soot */
-      d[i]  =Math.min(255,lum*0.25+r*0.09+10);
-      d[i+1]=Math.min(255,lum*0.19+gg*0.05+6);
-      d[i+2]=Math.min(255,lum*0.16+b*0.05+5);
+      /* v22, approved on the folha: MAIS PRETA — carvão bem
+         preto, only a whisper of form left under the soot,
+         brasinhas apagadas in the blotches below */
+      d[i]  =Math.min(255,lum*0.10+r*0.03+3);
+      d[i+1]=Math.min(255,lum*0.085+gg*0.02+2);
+      d[i+2]=Math.min(255,lum*0.08+b*0.02+2);
     }
     g.putImageData(id,0,0);
   }catch(e){}
   /* soot blotches + ember specks, clipped to her silhouette */
   g.globalCompositeOperation='source-atop';
   var rnd=boltRand(S.cute?424242:171717);
-  for(var s2=0;s2<46;s2++){
+  for(var s2=0;s2<58;s2++){
     var x=20+rnd()*150,y=30+rnd()*250,r2=8+rnd()*30;
     var sg=g.createRadialGradient(x,y,1,x,y,r2);
-    sg.addColorStop(0,'rgba(8,6,5,'+(0.24+rnd()*0.3)+')');
-    sg.addColorStop(1,'rgba(8,6,5,0)');
+    sg.addColorStop(0,'rgba(5,4,4,'+(0.34+rnd()*0.34)+')');
+    sg.addColorStop(1,'rgba(5,4,4,0)');
     g.fillStyle=sg; g.beginPath(); g.arc(x,y,r2,0,Math.PI*2); g.fill();
   }
-  for(var e2=0;e2<15;e2++){
-    g.fillStyle='rgba(255,'+(90+((rnd()*70)|0))+',30,'+(0.1+rnd()*0.2)+')';
+  for(var e2=0;e2<18;e2++){
+    g.fillStyle='rgba(255,'+(90+((rnd()*70)|0))+',30,'+(0.14+rnd()*0.22)+')';
     g.beginPath();
     g.arc(35+rnd()*120,60+rnd()*200,0.8+rnd()*1.7,0,Math.PI*2);
     g.fill();
@@ -1625,6 +2064,8 @@ function getBurnt(){
    smoke, holds through the tremble/shrink, pops back at the end */
 function burntAmount(){
   if(bug.mode!=='shock')return 0;
+  if(shockHold) /* blackens while held and stays carvão */
+    return Math.max(holdBurntBase,smoothstep(0.55,1.5,holdT));
   if(bug.t<BURNT_IN)return 0;
   if(bug.t<BURNT_OUT)return smoothstep(BURNT_IN,BURNT_IN+0.4,bug.t);
   return 1-smoothstep(BURNT_OUT,BURNT_OUT+0.23,bug.t);
@@ -1766,8 +2207,8 @@ function drawBugSprite(){
   var pulse=1+0.03*bug.growthPulse*Math.sin(bug.growthPulse*Math.PI);
   var held=bug.mode==='grab';
   var base=0.66*bug.size*pulse*(held?1.07:1); /* lifts toward the finger */
-  var shocking=bug.mode==='shock'&&bug.t<BOLT_END;
-  var trembling=bug.mode==='shock'&&bug.t>=BURNT_IN&&bug.t<BURNT_OUT+0.23;
+  var shocking=boltActive();
+  var trembling=bug.mode==='shock'&&(shockHold?holdT>1:(bug.t>=BURNT_IN&&bug.t<BURNT_OUT+0.23));
   var jx=shocking?(Math.random()-0.5)*3.6:(trembling?Math.sin(bug.t*52)*0.9:0);
   var jy=shocking?(Math.random()-0.5)*3.6:(trembling?Math.cos(bug.t*61)*0.7:0);
   var bobY=Math.sin(bug.rleg/49*Math.PI*4)*0.45*Math.min(1,bug.speed/40);
@@ -1873,7 +2314,7 @@ function show(id,flip){
   cv.style.visibility=(state==='splash'||state==='welcome')?'hidden':'visible';
   bugCv.style.display=(state==='instructions')?'block':'none';
   if(state!=='main'){
-    setWalking(false);cancelShock();
+    setWalking(false);cancelShock();tickleEnd();instrPtr=null;
     if(bug.mode==='grab'){bug.mode='idle';bug.t=0;bug.wiggle=0;bug.rest=0.3;}
   }
   if(state==='instructions'){
@@ -1933,11 +2374,24 @@ $('instrBack').addEventListener('click',function(){
   if(bug.mode==='eat'){bug.mode='idle';bug.t=0;bug.wiggle=0;}
   show('menu','inR');
 });
+/* Instructions touch (v18 food + v22 tickle, his orders): a tap
+   away from her drops a crumb she eats there; touching/rubbing
+   ON her makes tickle — squirm + Tickle sound, joaninha or
+   barata — exactly like in the game, for as long as the finger
+   rubs her. Only VOLTAR leaves. */
+var instrPtr=null;
 $('instructions').addEventListener('pointerdown',function(e){
   if(state!=='instructions')return;
   if(e.target===$('instrBack'))return;
   initAudio();
   var p=toDesign(e);
+  var bugR=64+34*Math.min(bug.size-1,3);
+  if(Math.hypot(p.x-bug.x,p.y-bug.y)<bugR){
+    instrPtr={id:e.pointerId,x:p.x,y:p.y,curX:p.x,curY:p.y};
+    bug.flinch=1; bug.squashV-=1.7;
+    tickleRub(p.x,p.y,30);
+    return;
+  }
   var nowMs=performance.now();
   if(crumbs.length<19&&nowMs-(app._lastCrumb||0)>220){
     app._lastCrumb=nowMs;
@@ -1948,6 +2402,21 @@ $('instructions').addEventListener('pointerdown',function(e){
     play('feed');
   }
 });
+$('instructions').addEventListener('pointermove',function(e){
+  if(state!=='instructions'||!instrPtr||e.pointerId!==instrPtr.id)return;
+  var p=toDesign(e);
+  var step=Math.hypot(p.x-instrPtr.curX,p.y-instrPtr.curY);
+  instrPtr.curX=p.x; instrPtr.curY=p.y;
+  var bugR=64+34*Math.min(bug.size-1,3);
+  if(Math.hypot(p.x-bug.x,p.y-bug.y)<bugR+18)
+    tickleRub(p.x,p.y,step*14);
+  else tickleEnd();
+});
+function instrPtrEnd(e){
+  if(instrPtr&&e.pointerId===instrPtr.id){instrPtr=null;tickleEnd();}
+}
+$('instructions').addEventListener('pointerup',instrPtrEnd);
+$('instructions').addEventListener('pointercancel',instrPtrEnd);
 $('resetBtn').addEventListener('click',function(){
   customStart=null;customBg=null;idbDel('start');idbDel('bg');bgCache={};
   var wasCute=S.cute;
@@ -2039,24 +2508,31 @@ app.addEventListener('pointerdown',function(e){
        onBug:Math.hypot(p.x-bug.x,p.y-bug.y)<64+34*Math.min(bug.size-1,3),
        moved:false,ouched:false,tickled:false,grabbed:false};
   if(ptr.locked)return;
-  /* press-and-hold on her picks her up (v15, his order): hold
+  /* press-and-hold on her (v15/v22, his orders): at home hold
      ~0.3s without travelling and she is grabbed — legs paddling
      desperately — then the finger carries her anywhere, even
-     gigantona, even inside the phone. A quick tap keeps the old
-     meanings (tickle at home, zap inside); a quick drag keeps
-     ouch/swipe. While grabbed, swipe/ouch/food are all off. */
-  if(ptr.onBug&&bug.mode!=='shock'){
+     gigantona. INSIDE the phone holding her is the continuous
+     shock instead: strike after strike, smoke pouring off her
+     filling the whole screen until the finger leaves (engages
+     a little quicker, ~0.22s, and also extends a zap already
+     running). A quick tap keeps the old meanings (tickle at
+     home, zap inside); rubbing her is tickle (pointermove). */
+  if(ptr.onBug&&(bug.mode!=='shock'||onCircuit())){
     var holdPtr=ptr;
     setTimeout(function(){
       if(ptr!==holdPtr||state!=='main'||holdPtr.swiped||holdPtr.ouched)return;
       if(Math.hypot(holdPtr.curX-holdPtr.x,holdPtr.curY-holdPtr.y)>16)return;
+      if(onCircuit()){
+        if(startHoldShock()){holdPtr.holding=true;holdPtr.tickled=false;}
+        return;
+      }
       if(bug.mode==='shock')return;
       holdPtr.grabbed=true; holdPtr.tickled=false;
       bug.mode='grab'; bug.t=0; bug.target=null; bug.wiggle=0;
       bug.grabDX=bug.x-holdPtr.curX; bug.grabDY=bug.y-holdPtr.curY;
       bug.vx=0; bug.vy=0; bug.flinch=1; bug.squashV-=1.5;
       play('tickle');
-    },300);
+    },onCircuit()?220:300);
   }
   /* she answers the finger at once: flinch + squash on touch-down,
      tickle starts immediately (dragging still turns it into ouch) */
@@ -2099,21 +2575,42 @@ function doSwipe(dx){
 app.addEventListener('pointermove',function(e){
   if(state!=='main'||!ptr||e.pointerId!==ptr.id||ptr.locked)return;
   var p=toDesign(e);
+  var stepX=p.x-ptr.curX, stepY=p.y-ptr.curY;
   ptr.curX=p.x; ptr.curY=p.y;
-  if(ptr.grabbed)return; /* carrying her: no swipe, no ouch */
+  if(ptr.grabbed||ptr.holding)return; /* carrying / shocking her */
   if(Math.hypot(p.x-ptr.x,p.y-ptr.y)>10)ptr.moved=true;
+  /* Tickle (v22, his order): rubbing the finger ON her — the
+     instructions' "faça cócegas no inseto" — squirms her with
+     the Tickle reaction+sound, joaninha or barata, for as long
+     as the rub stays on her. While rubbing, the desk swipe is
+     held off; a drag that leaves her decisively still swipes,
+     and a fast flick off her still startles her (ouch). */
+  var bugR=64+34*Math.min(bug.size-1,3);
+  var fingerOnBug=Math.hypot(p.x-bug.x,p.y-bug.y)<bugR;
+  var rubbing=ptr.onBug&&ptr.moved&&fingerOnBug&&bug.mode!=='shock';
+  if(rubbing){
+    ptr.tickling=true;
+    tickleRub(p.x,p.y,Math.hypot(stepX,stepY)*14);
+    return;
+  }
+  if(ptr.tickling&&!fingerOnBug){
+    ptr.tickling=false; tickleEnd();
+    /* flicked off her fast: ouch, she darts away */
+    var spd=Math.hypot(stepX,stepY);
+    if(spd>13&&bug.mode!=='shock'){
+      ptr.ouched=true;
+      startReaction('ouch');
+      var dx=bug.x-p.x,dy=bug.y-p.y,d=Math.hypot(dx,dy)||1;
+      bug.vx=dx/d*190*sizeSpeed();bug.vy=dy/d*190*sizeSpeed();
+      bug.angle=angleLerp(bug.angle,Math.atan2(dx,-dy),1);
+      play('ouch');
+      return;
+    }
+  }
   if(!ptr.swiped&&isSwipe(p.x-ptr.x,p.y-ptr.y)){
-    ptr.swiped=true; doSwipe(p.x-ptr.x); return;
+    ptr.swiped=true; tickleEnd(); doSwipe(p.x-ptr.x); return;
   }
   if(ptr.swiped)return;
-  if(ptr.onBug&&ptr.moved&&!ptr.ouched&&bug.mode!=='shock'){
-    ptr.ouched=true;
-    startReaction('ouch');
-    var dx=bug.x-p.x,dy=bug.y-p.y,d=Math.hypot(dx,dy)||1;
-    bug.vx=dx/d*190*sizeSpeed();bug.vy=dy/d*190*sizeSpeed();
-    bug.angle=angleLerp(bug.angle,Math.atan2(dx,-dy),1);
-    play('ouch');
-  }
 });
 /* Hidden menu: ONLY 4 very fast taps in the bottom-right corner zone
    (right 18% of width x bottom 9% of height, the zone marked for him)
@@ -2133,8 +2630,10 @@ function cornerTap(p){
 app.addEventListener('pointerup',function(e){
   if(!ptr||e.pointerId!==ptr.id)return;
   var p=toDesign(e), dx=p.x-ptr.x, dy=p.y-ptr.y;
-  var wasBug=ptr.onBug, wasMoved=ptr.moved, wasOuch=ptr.ouched, wasTickled=ptr.tickled, wasSwiped=ptr.swiped, wasLocked=ptr.locked, wasGrabbed=ptr.grabbed;
+  var wasBug=ptr.onBug, wasMoved=ptr.moved, wasOuch=ptr.ouched, wasTickled=ptr.tickled, wasSwiped=ptr.swiped, wasLocked=ptr.locked, wasGrabbed=ptr.grabbed, wasHolding=ptr.holding, wasTickling=ptr.tickling;
   ptr=null; /* always release the gesture, even if an overlay opened mid-touch */
+  if(wasHolding){endHoldShock();return;} /* smoke dissipates */
+  if(wasTickling)tickleEnd();
   if(wasGrabbed){
     /* set her down where the finger leaves her */
     if(bug.mode==='grab'){
@@ -2175,6 +2674,8 @@ app.addEventListener('pointerup',function(e){
 });
 app.addEventListener('pointercancel',function(e){
   if(ptr&&e.pointerId===ptr.id){
+    if(ptr.holding)endHoldShock();
+    if(ptr.tickling)tickleEnd();
     if(ptr.grabbed&&bug.mode==='grab'){bug.mode='idle';bug.t=0;bug.wiggle=0;bug.rest=0.35;}
     ptr=null;
   }
@@ -2233,7 +2734,14 @@ window.__ibug={bug:bug,crumbs:crumbs,settings:S,
   get smokeAlpha(){return bug.mode==='shock'?smokeAlpha(bug.t):0},
   get hasStartPhoto(){return !!customStart},get hasBgPhoto(){return !!customBg},
   get spriteTier(){return SPR.tier},get bugCacheKey(){return bugCache.key},
+  get shockHold(){return shockHold},get smokeFill(){return smokeFill},
+  get smokeParts(){return smokeParts.length},
+  get boltSrcName(){return boltSrcName},get plasmaReady(){return plasmaReady},
+  get tickleHeld(){return tickleHeld},
+  get smokeStyle(){return SMOKE_STYLE},
+  set smokeStyle(n){if(SMOKE_STYLES[n])SMOKE_STYLE=n;},
   openMenu:openMenu,show:show,startShock:startShock,cornerTap:cornerTap,goWelcome:goWelcome,
+  startHoldShock:startHoldShock,endHoldShock:endHoldShock,tickleRub:tickleRub,tickleEnd:tickleEnd,
   tilt:tilt,onOrientation:onOrientation,startTiltCalibration:startTiltCalibration,
   view:view,standalone:STANDALONE,resize:resize,
   get menuTapCount(){return menuTapCount},MENU_TAPS:MENU_TAPS,MENU_TAP_GAP_MS:MENU_TAP_GAP_MS,SWIPE_MIN:SWIPE_MIN,SWIPE_RATIO:SWIPE_RATIO,isSwipe:isSwipe,doSwipe:doSwipe};
