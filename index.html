@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -46,6 +46,9 @@
      viewport); 100dvh is only the pre-JS fallback. */
   #app{position:fixed;inset:0;width:var(--app-w,100vw);height:var(--app-h,100dvh);background:#000;overflow:hidden;touch-action:none}
   #cv{position:absolute;left:0;top:0;display:block;touch-action:none}
+  /* transparent overlay she walks on over the instructions art;
+     pointer-events none so the tap-to-go-back still lands */
+  #bugCv{position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:7}
   /* Entry/exit animation read from the original binary: hitMenu and
      FirstLoad use UIViewAnimationTransitionFlipFromLeft (1) for 1.0s,
      buttonActionDone (OK) FlipFromRight (2) for 1.0s
@@ -55,10 +58,6 @@
   .overlay.flipInL{animation:flipInL 1s ease-in-out}
   .overlay.fadeIn{animation:fadeIn .45s ease-out}
   @keyframes fadeIn{from{opacity:0}to{opacity:1}}
-  /* start screen name he remembered, in the original menu lettering */
-  .welcome-title{position:absolute;left:47%;top:31%;margin:0;color:#fff;
-    font-family:Helvetica,Arial,sans-serif;font-weight:700;font-size:15cqw;letter-spacing:.4cqw;
-    text-shadow:0 .7cqw 1.4cqw rgba(0,0,0,.85)}
   /* on tall phones the start art bleeds to the screen edges (the
      ladybug's original edge crop meets the glass, no leather strip);
      wider screens keep the whole art visible */
@@ -137,8 +136,7 @@
     <div class="backdrop"></div>
     <div class="stage cover">
       <img class="art" src="assets/welcome_tall.webp" alt="">
-      <p class="welcome-title">iBug</p>
-      <button class="hot" id="welcomeOk" aria-label="Thank you" style="left:0;top:0;width:100%;height:100%"></button>
+      <button class="hot" id="welcomeOk" aria-label="Obrigado" style="left:0;top:0;width:100%;height:100%"></button>
     </div>
   </div>
 
@@ -148,17 +146,17 @@
       <img class="art" src="assets/menu_tall.webp" alt="">
       <!-- switch centres measured on the tall art's label text rows
            (20.83 / 31.44 / 37.66 / 49.29%): they sat up to 1% high -->
-      <button class="switch" id="swCute" aria-label="Nice Bug" style="left:64.5%;top:20.83%"></button>
-      <button class="switch" id="swFeed" aria-label="Calories" style="left:64.5%;top:31.44%"></button>
-      <button class="switch" id="swSound" aria-label="Sound" style="left:64.5%;top:37.66%"></button>
-      <button class="switch" id="swSwipe" aria-label="Swipe" style="left:64.5%;top:49.29%"></button>
+      <button class="switch" id="swCute" aria-label="Joaninha" style="left:64.5%;top:20.83%"></button>
+      <button class="switch" id="swFeed" aria-label="Calorias" style="left:64.5%;top:31.44%"></button>
+      <button class="switch" id="swSound" aria-label="Som" style="left:64.5%;top:37.66%"></button>
+      <button class="switch" id="swSwipe" aria-label="Deslizar" style="left:64.5%;top:49.29%"></button>
       <img class="thumb" id="thumbStart" alt="" style="left:10.3%;top:63.74%;width:31.2%;height:26.1cqw">
       <img class="thumb" id="thumbBg" alt="" style="left:58.4%;top:63.74%;width:31.2%;height:26.1cqw">
-      <input type="file" class="photo" id="fileStart" accept="image/*" aria-label="Start picture" style="left:4%;top:57.5%;width:43%;height:21.5%">
-      <input type="file" class="photo" id="fileBg" accept="image/*" aria-label="Background picture" style="left:53%;top:57.5%;width:43%;height:21.5%">
-      <button class="hot" id="resetBtn" aria-label="Reset" style="left:38%;top:75.4%;width:24%;height:4.84%"></button>
+      <input type="file" class="photo" id="fileStart" accept="image/*" aria-label="Foto inicial" style="left:4%;top:57.5%;width:43%;height:21.5%">
+      <input type="file" class="photo" id="fileBg" accept="image/*" aria-label="Foto de fundo" style="left:53%;top:57.5%;width:43%;height:21.5%">
+      <button class="hot" id="resetBtn" aria-label="Redefinir" style="left:38%;top:75.4%;width:24%;height:4.84%"></button>
       <button class="hot" id="menuOk" aria-label="OK" style="left:4%;top:85.39%;width:43%;height:7.65%"></button>
-      <button class="hot" id="menuInstr" aria-label="Instructions" style="left:53%;top:85.39%;width:43%;height:7.65%"></button>
+      <button class="hot" id="menuInstr" aria-label="Instruções" style="left:53%;top:85.39%;width:43%;height:7.65%"></button>
     </div>
   </div>
 
@@ -166,9 +164,10 @@
     <div class="backdrop"></div>
     <div class="stage">
       <img class="art" src="assets/instructions_tall.webp" alt="">
-      <button class="hot" id="instrBack" aria-label="Back" style="left:0;top:0;width:100%;height:100%"></button>
+      <button class="hot" id="instrBack" aria-label="Voltar" style="left:0;top:0;width:100%;height:100%"></button>
     </div>
   </div>
+  <canvas id="bugCv"></canvas>
 
 </div>
 
@@ -176,7 +175,8 @@
 (function(){
 "use strict";
 var $=function(id){return document.getElementById(id)};
-var app=$('app'), cv=$('cv');
+var app=$('app'), cv=$('cv'), bugCv=$('bugCv');
+var bugCtx=bugCv.getContext('2d');
 /* alpha:false — the canvas is always fully painted, so the
    compositor skips blending it with the page every frame. */
 var ctx=cv.getContext('2d',{alpha:false});
@@ -253,6 +253,9 @@ var IMG={
   smoke:img('assets/smoke.webp')
 };
 var customStart=null, customBg=null; // Image objects from Photos (his screenshot lives only on the device)
+/* warm both desk backgrounds as soon as they exist (see warmBgs) */
+IMG.stock.addEventListener('load',function(){warmBgs()});
+IMG.inside.addEventListener('load',function(){warmBgs()});
 
 /* ---------- IndexedDB photos ---------- */
 var idb=null;
@@ -291,8 +294,8 @@ function refreshThumbs(){
   $('thumbBg').src=customBg?customBg.src:'assets/inside16e.webp';
 }
 idbOpen(function(){
-  idbGet('start',function(b){blobToImg(b,function(i){customStart=i;refreshThumbs()})});
-  idbGet('bg',function(b){blobToImg(b,function(i){customBg=i;refreshThumbs()})});
+  idbGet('start',function(b){blobToImg(b,function(i){customStart=i;refreshThumbs();warmBgs()})});
+  idbGet('bg',function(b){blobToImg(b,function(i){customBg=i;refreshThumbs();warmBgs()})});
 });
 refreshThumbs();
 
@@ -393,7 +396,17 @@ function stopShockSound(){
 
 /* ---------- bug state ---------- */
 var state='splash'; // splash (Default) -> welcome (THANK YOU) -> menu -> main
-var deskOn=false, deskAnim=0, deskDir=1; // slide transition 0..1
+/* Desk slide (home <-> inside of the iPhone), v14 transition fix.
+   deskOn is the SETTLED side only: it flips exactly once, when the
+   slide completes. deskTarget is the side sliding in (null when
+   settled), deskAnim counts 1 -> 0 over ~0.45s and deskDir is the
+   side the new screen enters from (+1 = from the right, swipe
+   left; -1 = from the left, swipe right). v13 toggled deskOn at
+   the start AND eased with smoothstep(deskAnim) (1 -> 0), so the
+   new screen snapped in instantly, slid BACK to the old screen,
+   then snapped to the new one at the end — the "volta pra tela e
+   dá uma bugada" he reported. */
+var deskOn=false, deskAnim=0, deskDir=1, deskTarget=null;
 var bug={x:160,y:340,angle:0,vx:0,vy:0,mode:'idle',t:0,legPhase:0,legRest:1,antFrame:0,
          rx:160,ry:340,rangle:0,rleg:0,rant:0,rwiggle:0,rsquash:0,
          target:null,wiggle:0,content:0,rest:0.9,speed:0,bank:0,bob:0,sway:Math.random()*6.28,tempo:Math.random()*6.28,stuckT:0,
@@ -408,7 +421,26 @@ var shockTimer=1.1; // seconds until the next zap while on the board
    bolt 12fps, smoke 8fps starting at the whiteout frame. */
 var SHOCK_DUR=4.2, BOLT_END=0.93, SMOKE_BORN=0.78, SMOKE_FULL=0.98;
 var smokeLayer=null, smokeMask=null, smokeBlobs=[], zapMirror=false;
-function onCircuit(){ return deskOn&&!customBg; }
+/* The circuit (zap/smoke) only exists once she is settled inside:
+   never during the slide, in either direction. */
+function onCircuit(){ return deskOn&&deskAnim<=0&&!customBg; }
+/* Advance the desk slide. Called from the render loop in EVERY
+   state, so opening the menu mid-slide can never freeze the
+   transition half-way and resume it with a jump on return. Once
+   started it always runs to completion: releasing the finger,
+   extra taps or a second swipe cannot cancel or invert it (the
+   pointer lock + doSwipe guard below enforce that). */
+function advanceDesk(dt){
+  if(deskAnim<=0)return;
+  deskAnim-=dt*2.2;
+  if(deskAnim<=0){
+    deskAnim=0;
+    if(deskTarget!==null){
+      deskOn=deskTarget; deskTarget=null; /* the one state change */
+      if(onCircuit())shockTimer=1.1; /* first zap only after settling */
+    }
+  }
+}
 function sizeSpeed(){ return 1/(0.72+0.28*bug.size); }
 /* Orientation-aware screen margins from the real sprite extents
    (legs/shell/antennae reach ~96 units sideways and ~140 along the
@@ -597,6 +629,10 @@ function resize(){
   view.s=vs.w/320; view.w=320; view.h=vs.h/view.s;
   cv.style.width=vs.w+'px'; cv.style.height=vs.h+'px';
   cv.width=Math.round(vs.w*dpr); cv.height=Math.round(vs.h*dpr);
+  bugCv.style.width=vs.w+'px'; bugCv.style.height=vs.h+'px';
+  bugCv.width=cv.width; bugCv.height=cv.height;
+  bugCtx.imageSmoothingEnabled=true;
+  try{bugCtx.imageSmoothingQuality='medium'}catch(e){}
   document.documentElement.style.setProperty('--app-w',vs.w+'px');
   document.documentElement.style.setProperty('--app-h',vs.h+'px');
   /* canvas resize resets context state; set smoothing once here,
@@ -605,6 +641,9 @@ function resize(){
   ctx.imageSmoothingEnabled=true;
   try{ctx.imageSmoothingQuality='medium'}catch(e){}
   bgCache={};
+  /* re-warm both desk backgrounds once the size settles, never
+     inside a transition frame */
+  clearTimeout(resize._warm); resize._warm=setTimeout(warmBgs,80);
   clampBug();
 }
 window.addEventListener('resize',resize);
@@ -649,8 +688,9 @@ function steer(tx,ty,cruise,dt,arriveR,swayAmp){
   return d;
 }
 function update(dt){
-  if(deskAnim>0)deskAnim=Math.max(0,deskAnim-dt*2.2);
-  if(state==='main'&&onCircuit()&&deskAnim<=0&&bug.mode==='idle'&&!crumbs.length){
+  /* desk slide advances in loop() via advanceDesk(), even behind
+     overlays; here the zap timer only counts while settled inside */
+  if(state==='main'&&onCircuit()&&bug.mode==='idle'&&!crumbs.length){
     shockTimer-=dt;
     if(shockTimer<=0)startShock();
   }
@@ -675,7 +715,8 @@ function update(dt){
      eating, then food, then a clear sustained tilt, then the
      autonomous wander. The drive vector is smoothed here at physics
      rate; ownership changes only through the hysteresis band. */
-  var tiltFresh=tilt.fBeta!==null&&(performance.now()-tilt.at)<1200;
+  if(state!=='main')tilt.owns=false; /* no tilt-pinning on instructions */
+  var tiltFresh=state==='main'&&tilt.fBeta!==null&&(performance.now()-tilt.at)<1200;
   var tVecX=0,tVecY=0;
   if(tiltFresh&&!tilt.calibPending){
     var devB=tilt.fBeta-tilt.neutralBeta, devG=tilt.fGamma-tilt.neutralGamma;
@@ -734,7 +775,7 @@ function update(dt){
       if(wasShock){bug.rest=0.05;pickTarget();}
     }
   }else{
-    if(crumbs.length){
+    if(state==='main'&&crumbs.length){
       var c=crumbs[0];
       steer(c.x,c.y+18+8*bug.size,70*sizeSpeed(),dt,52,1.8);
       moving=true;
@@ -869,10 +910,21 @@ function drawCover(im,dx,custom){
    of the 16e, his own home-screen screenshot, and the stock home
    screen extended to the 16e ratio (stock_tall: icon rows spread on
    the original black, dock at the bottom). */
-function curBg(){ return deskOn?{im:customBg||IMG.inside,custom:true}
+function bgFor(on){ return on?{im:customBg||IMG.inside,custom:true}
                              :{im:customStart||IMG.stock,custom:true}; }
-function otherBg(){ return deskOn?{im:customStart||IMG.stock,custom:true}
-                               :{im:customBg||IMG.inside,custom:true}; }
+function curBg(){ return bgFor(deskOn); }
+/* Pre-render BOTH desk backgrounds before any swipe: building the
+   inside picture's full-res canvas (1170x2532 on his 16e) inside
+   the first transition frame was a visible hitch right as the
+   slide started. Warmed when the pictures load, when he enters
+   the game, after a photo change and after a resize settles. */
+function warmBgs(){
+  try{
+    var a=bgFor(false), b=bgFor(true);
+    if(a.im&&a.im.naturalWidth)bgCanvas(a.im,a.custom);
+    if(b.im&&b.im.naturalWidth)bgCanvas(b.im,b.custom);
+  }catch(e){}
+}
 function smoothstep(a,b,x){
   var f=Math.max(0,Math.min(1,(x-a)/(b-a)));
   return f*f*(3-2*f);
@@ -987,7 +1039,7 @@ function drawSmoke(){
   ctx.globalAlpha=1;
 }
 function drawShockOverlay(){
-  if(bug.mode!=='shock')return;
+  if(bug.mode!=='shock'||deskAnim>0)return; /* never over the slide */
   /* luminous burst under her as the smoke is born */
   if(bug.t>SMOKE_BORN-0.12&&bug.t<SMOKE_FULL+0.25){
     var bp=smoothstep(SMOKE_BORN-0.12,SMOKE_BORN+0.1,bug.t)*
@@ -1043,11 +1095,21 @@ function draw(){
      pose can survive anywhere the background has not loaded yet */
   ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
   ctx.fillStyle='#000'; ctx.fillRect(0,0,320,view.h);
-  if(deskAnim>0){
-    var de=deskAnim*deskAnim*(3-2*deskAnim);
-    var off=(1-de)*320*deskDir, ob=otherBg(), cb=curBg();
-    drawCover(ob.im,off-320*deskDir,ob.custom);
-    drawCover(cb.im,off,cb.custom);
+  if(deskAnim>0&&deskTarget!==null){
+    /* Both backgrounds side by side, sliding together in the
+       swipe direction: progress runs 0 -> 1 (deskAnim 1 -> 0),
+       the settled side leaves toward -deskDir and the target
+       side enters from +deskDir, meeting edge to edge with no
+       gap, no overlap swap and no snap at either end. At
+       progress 0 the old screen is exactly where it was; at
+       progress 1 the new screen is exactly at 0, which is where
+       the settled draw below puts it. She is drawn after this,
+       on top, at her unchanged position throughout. */
+    var prog=1-deskAnim, de=prog*prog*(3-2*prog);
+    var offTo=deskDir*320*(1-de), offFrom=offTo-deskDir*320;
+    var fb=bgFor(deskOn), tb=bgFor(deskTarget);
+    drawCover(fb.im,offFrom,fb.custom);
+    drawCover(tb.im,offTo,tb.custom);
   }else{ var b=curBg(); drawCover(b.im,0,b.custom); }
 
   if(IMG.crumb.naturalWidth){
@@ -1072,6 +1134,16 @@ function draw(){
      the original animation arrays (002..050). */
   /* Uniform BugSize scale (original CATransform3DScale(BugSize,BugSize,1)):
      legs, shell, head and antennae grow together, never detach. */
+  drawBugSprite();
+  drawShockOverlay();
+}
+/* Her sprite alone, on whichever canvas ctx currently points at:
+   the game canvas, or the transparent overlay canvas that lets
+   her walk alive over the instructions screen (his memory of
+   the original; the binary keeps Bug_View separate from the
+   settings/info view, so this is reproduced from his memory,
+   not proven from the IPA). Same single sharp frame, no trail. */
+function drawBugSprite(){
   var pulse=1+0.03*bug.growthPulse*Math.sin(bug.growthPulse*Math.PI);
   var base=0.66*bug.size*pulse;
   var shocking=bug.mode==='shock'&&bug.t<0.9;
@@ -1096,8 +1168,8 @@ function draw(){
     drawAntennaFrame(Math.round(bug.rant)%125,1);
   }
   ctx.restore();
-  drawShockOverlay();
 }
+
 /* One update per display frame with the REAL elapsed dt. The old
    fixed 60Hz physics + render interpolation was the residual
    travadinha on his 16e: on a 60Hz screen the accumulator phase
@@ -1115,11 +1187,20 @@ function loop(ts){
   /* she only lives in the game: wandering behind the welcome/menu
      meant she could enter pinned at an edge and sit there (his
      recording). Frozen behind overlays, she resumes where she was. */
-  if(state==='main')update(dt);
+  advanceDesk(dt); /* slide completes even behind an overlay */
+  /* alive in the game and walking over the instructions screen;
+     frozen behind welcome/menu so she never enters pinned */
+  if(state==='main'||state==='instructions')update(dt);
   bug.rx=bug.x; bug.ry=bug.y; bug.rangle=bug.angle;
   bug.rleg=bug.legPhase; bug.rant=bug.antFrame;
   bug.rwiggle=bug.wiggle; bug.rsquash=bug.squash;
   draw();
+  if(state==='instructions'){
+    bugCtx.setTransform(1,0,0,1,0,0);
+    bugCtx.clearRect(0,0,bugCv.width,bugCv.height);
+    bugCtx.setTransform(view.dpr*view.s,0,0,view.dpr*view.s,0,0);
+    var mainCtx=ctx; ctx=bugCtx; drawBugSprite(); ctx=mainCtx;
+  }
 }
 requestAnimationFrame(loop);
 
@@ -1147,7 +1228,14 @@ function show(id,flip){
   });
   state=id||'main';
   cv.style.visibility=(state==='splash'||state==='welcome')?'hidden':'visible';
+  bugCv.style.display=(state==='instructions')?'block':'none';
   if(state!=='main'){setWalking(false);cancelShock();}
+  if(state==='instructions'){
+    /* she comes in walking over the instructions, calm: no food,
+       shock or reaction carried in, fresh wander target */
+    if(bug.mode!=='idle'&&bug.mode!=='relax'){bug.mode='idle';bug.t=0;bug.wiggle=0;}
+    bug.target=null; bug.rest=Math.min(bug.rest,0.15); bug.stuckT=0;
+  }
 }
 var motionAsked=false;
 function askMotion(){
@@ -1181,7 +1269,7 @@ $('welcomeOk').addEventListener('click',function(){
 });
 /* OK is the real first tap: unlocks audio and asks motion permission once */
 $('menuOk').addEventListener('click',function(){
-  initAudio(); askMotion(); saveSettings(); show(null,'outR');
+  initAudio(); askMotion(); saveSettings(); warmBgs(); show(null,'outR');
   bug.target=null; bug.stuckT=0; bug.rest=0.25; /* starts walking at once */
   startTiltCalibration(); /* how he holds it now = straight */
 });
@@ -1198,7 +1286,7 @@ $('resetBtn').addEventListener('click',function(){
 /* ---------- menu controls ---------- */
 function paintSwitch(el,on){
   el.className='switch'+(on?' on':'');
-  el.innerHTML='<span class="lab">'+(on?'ON':'OFF')+'</span><span class="knob"></span>';
+  el.innerHTML='<span class="lab">'+(on?'SIM':'NÃO')+'</span><span class="knob"></span>';
 }
 function syncMenu(){
   paintSwitch($('swCute'),S.cute);
@@ -1232,7 +1320,7 @@ function bindPhoto(inputId,which){
     idbSet(which,f);
     blobToImg(f,function(i){
       if(which==='start')customStart=i; else customBg=i;
-      bgCache={}; refreshThumbs();
+      bgCache={}; refreshThumbs(); warmBgs();
     });
   });
 }
@@ -1249,11 +1337,18 @@ function toDesign(e){
 }
 app.addEventListener('pointerdown',function(e){
   if(state!=='main')return;
+  if(ptr)return; /* one finger owns the gesture; a second finger
+                    landing mid-gesture must not reset its origin */
   initAudio();
   var p=toDesign(e);
-  ptr={x:p.x,y:p.y,t:performance.now(),
+  ptr={id:e.pointerId,x:p.x,y:p.y,t:performance.now(),
+       /* a finger that lands DURING the desk slide is locked out
+          for its whole gesture: no tickle, food, corner-menu or
+          delayed swipe when the slide ends under it */
+       locked:deskAnim>0,
        onBug:Math.hypot(p.x-bug.x,p.y-bug.y)<64+30*(bug.size-1),
        moved:false,ouched:false,tickled:false};
+  if(ptr.locked)return;
   /* she answers the finger at once: flinch + squash on touch-down,
      tickle starts immediately (dragging still turns it into ouch) */
   if(ptr.onBug&&bug.mode!=='shock'){
@@ -1275,16 +1370,25 @@ app.addEventListener('pointerdown',function(e){
    horizontal drag is a swipe and cancels that reaction. */
 var SWIPE_MIN=34, SWIPE_RATIO=1.15;
 function isSwipe(dx,dy){
-  return S.swipe&&deskAnim<=0&&Math.abs(dx)>=SWIPE_MIN&&Math.abs(dx)>Math.abs(dy)*SWIPE_RATIO;
+  return S.swipe&&deskAnim<=0&&deskTarget===null&&Math.abs(dx)>=SWIPE_MIN&&Math.abs(dx)>Math.abs(dy)*SWIPE_RATIO;
 }
+/* Starts the slide and nothing else: deskOn does NOT flip here
+   (advanceDesk flips it once, at completion), so onCircuit and
+   the settled background stay truthful for the whole animation.
+   Re-entry while a slide is running is refused outright, so no
+   tap, second swipe or release fallback can restart or invert
+   it. Before the threshold nothing has moved, so releasing early
+   is a clean no-op; after it, the slide always completes. */
 function doSwipe(dx){
-  deskDir=dx<0?1:-1; deskOn=!deskOn; deskAnim=1; menuTapCount=0;
+  if(deskAnim>0||deskTarget!==null)return false;
+  deskDir=dx<0?1:-1; deskTarget=!deskOn; deskAnim=1; menuTapCount=0;
   if(bug.mode==='tickle'||bug.mode==='ouch'){bug.mode='idle';bug.t=0;bug.wiggle=0;bug.rest=0.3;}
-  if(onCircuit())shockTimer=1.1; else cancelShock();
+  cancelShock(); /* smoke/zap never ride over the slide */
   play('feed');
+  return true;
 }
 app.addEventListener('pointermove',function(e){
-  if(state!=='main'||!ptr)return;
+  if(state!=='main'||!ptr||e.pointerId!==ptr.id||ptr.locked)return;
   var p=toDesign(e);
   if(Math.hypot(p.x-ptr.x,p.y-ptr.y)>10)ptr.moved=true;
   if(!ptr.swiped&&isSwipe(p.x-ptr.x,p.y-ptr.y)){
@@ -1316,11 +1420,12 @@ function cornerTap(p){
   return false;
 }
 app.addEventListener('pointerup',function(e){
-  if(state!=='main'||!ptr)return;
+  if(!ptr||e.pointerId!==ptr.id)return;
   var p=toDesign(e), dx=p.x-ptr.x, dy=p.y-ptr.y;
-  var wasBug=ptr.onBug, wasMoved=ptr.moved, wasOuch=ptr.ouched, wasTickled=ptr.tickled, wasSwiped=ptr.swiped;
-  ptr=null;
-  if(wasSwiped)return;
+  var wasBug=ptr.onBug, wasMoved=ptr.moved, wasOuch=ptr.ouched, wasTickled=ptr.tickled, wasSwiped=ptr.swiped, wasLocked=ptr.locked;
+  ptr=null; /* always release the gesture, even if an overlay opened mid-touch */
+  if(state!=='main')return;
+  if(wasSwiped||wasLocked)return; /* slide already running / finger landed mid-slide */
   if(!wasMoved&&!wasOuch&&cornerTap(p)){openMenu();return;}
   /* release fallback for sparse move events: same easy threshold */
   if(isSwipe(dx,dy)){doSwipe(dx);return;}
@@ -1341,7 +1446,9 @@ app.addEventListener('pointerup',function(e){
     play('feed');
   }
 });
-app.addEventListener('pointercancel',function(){ptr=null});
+app.addEventListener('pointercancel',function(e){
+  if(ptr&&e.pointerId===ptr.id)ptr=null;
+});
 document.addEventListener('contextmenu',function(e){e.preventDefault()});
 document.addEventListener('gesturestart',function(e){e.preventDefault()});
 document.addEventListener('visibilitychange',function(){
@@ -1386,6 +1493,7 @@ syncMenu(); cv.style.visibility='hidden';
 setTimeout(goWelcome,900);
 window.__ibug={bug:bug,crumbs:crumbs,settings:S,
   get state(){return state},get deskOn(){return deskOn},get deskAnim(){return deskAnim},
+  get deskTarget(){return deskTarget},get deskDir(){return deskDir},
   get onCircuit(){return onCircuit()},
   get size(){return bug.size},get sizeTarget(){return bug.sizeTarget},
   get shockT(){return bug.mode==='shock'?bug.t:-1},
