@@ -49,7 +49,11 @@
   /* --app-w/--app-h are set by JS from the real visible size (the
      physical screen in standalone, where iOS under-reports the
      viewport); 100dvh is only the pre-JS fallback. */
-  #app{position:fixed;inset:0;width:var(--app-w,100vw);height:var(--app-h,100dvh);background:#000;overflow:hidden;touch-action:none}
+  /* v24 (his black band at the bottom, again): the app box itself
+     never ends above the glass — height is the LARGER of the JS
+     size and 100dvh, so no strip of page black can show under
+     the background/stage while iOS settles its viewport report. */
+  #app{position:fixed;inset:0;width:var(--app-w,100vw);height:max(var(--app-h,100dvh),100dvh);min-height:100dvh;background:#000;overflow:hidden;touch-action:none}
   #cv{position:absolute;left:0;top:0;display:block;touch-action:none}
   /* transparent overlay she walks (and eats) on over the
      instructions art; pointer-events none so taps land below */
@@ -896,30 +900,54 @@ var STANDALONE=(navigator.standalone===true)||
   (window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);
 if(STANDALONE&&!EMBEDDED)document.documentElement.classList.add('standalone');
 function viewSize(){
-  var vw=window.innerWidth||0, vh=window.innerHeight||0;
   var de=document.documentElement;
-  if(!(vw>0)&&de)vw=de.clientWidth||0;
-  if(!(vh>0)&&de)vh=de.clientHeight||0;
   var vv=window.visualViewport;
-  if(vv&&vv.width>0&&vv.height>0){
-    /* visualViewport is the real visible box in tab and preview;
-       inner* can lag it during launch/rotation */
-    vw=vv.width; vh=vv.height;
-  }
+  /* v24: take the LARGEST honest report, never the smallest.
+     iOS under-reports the height by a status bar in standalone
+     and the reports disagree with each other during launch /
+     toolbar collapse (inner vs visualViewport vs clientHeight);
+     picking visualViewport alone (v18-v23) could size the canvas
+     short and leave the dead black band under the dock he keeps
+     reporting. In the Muse preview all three agree on the
+     iframe box, so nothing stretches there. */
+  var vw=Math.max(window.innerWidth||0,(de&&de.clientWidth)||0,
+                  (vv&&vv.width)||0);
+  var vh=Math.max(window.innerHeight||0,(de&&de.clientHeight)||0,
+                  (vv&&vv.height)||0);
   var sw=0,sh=0;
   try{sw=window.screen.width||0;sh=window.screen.height||0;}catch(e){}
-  if(STANDALONE&&!EMBEDDED&&sw>0&&sh>0&&vw>0&&vh>0){
+  var full=false;
+  if(!EMBEDDED&&sw>0&&sh>0&&vw>0&&vh>0){
     /* screen dims in the current orientation */
     var ow=sw,oh=sh;
     if((vw>=vh)!==(sw>=sh)){ow=sh;oh=sw;}
-    if(Math.abs(vw-ow)<=2&&vh<oh&&oh-vh<=140){vw=ow;vh=oh;}
+    /* v24: no longer gated on the standalone flag alone — if
+       navigator.standalone/display-mode ever fail to report on
+       his home-screen launch, the old code fell back to the
+       short report and the black band came back. A top-level
+       page already as wide as the glass and missing at most a
+       status bar of height IS the full glass (translucent bar,
+       viewport-fit=cover): size from the physical screen. A
+       genuinely shorter window (Safari with toolbars up, split
+       view) misses by far more than 140 and is never stretched;
+       the embedded preview is excluded outright. */
+    /* portrait phone glass only: a wide desktop window must
+       never be classified as the phone's full screen (that
+       stretched the stage and cropped the welcome art) */
+    if(ow<oh&&ow<=520&&Math.abs(vw-ow)<=2&&vh<=oh&&oh-vh<=140){
+      vw=ow;vh=oh;full=true;
+    }
   }
+  if(STANDALONE&&!EMBEDDED&&vw<=520&&vh>=vw)full=true;
   if(!(vw>0))vw=sw>0?Math.min(sw,sh||sw):390;
   if(!(vh>0))vh=sh>0?Math.max(sw,sh):844;
-  return{w:Math.round(vw),h:Math.round(vh)};
+  return{w:Math.round(vw),h:Math.round(vh),full:full};
 }
 function resize(){
   var vs=viewSize();
+  /* stage covers the whole glass whenever we sized from the
+     physical screen, even if the standalone flag lied */
+  document.documentElement.classList.toggle('standalone',!!vs.full);
   /* Render at the phone's REAL physical resolution. This was
      capped at DPR 2 on a DPR 3 phone (16e): the whole game was
      rendered at 780px wide and upscaled to 1170 — that upscale
