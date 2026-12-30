@@ -546,6 +546,16 @@ var BOLT_SOURCES=[
   {n:'conector-inferior',x:0.500,y:0.952},{n:'parafuso-inferior',x:0.895,y:0.885}
 ];
 var boltSrc=null, boltSrcName='';
+/* v20 (his correction): NEVER the same place twice — the arc
+   is born in a different part of the circuit every zap. The
+   last three origins are banned outright and, among what is
+   left, the pick is biased toward parts far from where the
+   previous arc was born, so it visibly jumps around the board
+   (placa/chip/bateria/Taptic/conector/alto-falante/parafusos)
+   instead of clustering. The exact contact point also jitters
+   a little inside the part, so even a repeat visit lands on a
+   different pin/edge. */
+var boltRecent=[];
 function pickBoltSource(){
   /* any part of the circuit, but far enough from her that the
      arc reads as a jump across the board, never a stub on top
@@ -558,8 +568,25 @@ function pickBoltSource(){
     if(d>bestD){bestD=d;best={x:sx,y:sy,n:s.n};}
     if(d>=150)far.push({x:sx,y:sy,n:s.n});
   }
-  var pick=far.length?far[(Math.random()*far.length)|0]:best;
-  boltSrc={x:pick.x,y:pick.y}; boltSrcName=pick.n;
+  var pool=far.length?far:[best];
+  var fresh=pool.filter(function(p){return boltRecent.indexOf(p.n)<0;});
+  if(fresh.length)pool=fresh;
+  var pick;
+  if(boltSrc&&pool.length>1){
+    /* prefer the half of the pool farthest from the last origin */
+    var px=boltSrc.x, py=boltSrc.y;
+    pool.sort(function(a,b){
+      return Math.hypot(b.x-px,b.y-py)-Math.hypot(a.x-px,a.y-py);
+    });
+    pick=pool[(Math.random()*Math.ceil(pool.length/2))|0];
+  }else{
+    pick=pool[(Math.random()*pool.length)|0];
+  }
+  boltRecent.push(pick.n);
+  if(boltRecent.length>3)boltRecent.shift();
+  boltSrc={x:pick.x+(Math.random()-0.5)*11,
+           y:pick.y+(Math.random()-0.5)*16};
+  boltSrcName=pick.n;
 }
 /* The circuit (zap/smoke) only exists once she is settled inside:
    never during the slide, in either direction. */
@@ -1240,7 +1267,15 @@ function smoothstep(a,b,x){
    white where they merge. The v18 bolt read "muito fininho" on
    his phone. Same colours/plasma, same stroke count class (no
    shadowBlur, v17 performance kept). If he dislikes it, the
-   v18 bolt is in the backup and comes straight back. */
+   v18 bolt is in the backup and comes straight back.
+   v20 (his pick): the nº 6 from the examples sheet — every
+   layer half again as thick as v19, like the first/original
+   arc — and it must read as REALLY born inside there: the
+   part lights up with a blown-out contact point, little
+   discharge filaments crawl over the component from the
+   contact, sparks spit off it, and the origin is a different
+   part every zap, never the same place twice
+   (pickBoltSource bans the last three). */
 function boltRand(seed){
   var x=seed|0;
   return function(){
@@ -1298,8 +1333,21 @@ function drawBolt(){
      like the original column: they separate, cross and merge */
   var fil1=boltPath(rnd,sx,sy,tx,ty,jag*0.62);
   var fil2=boltPath(rnd,sx,sy,tx,ty,jag*0.45);
+  var fil3=boltPath(rnd,sx,sy,tx,ty,jag*0.8);
   ctx.save();
   ctx.globalCompositeOperation='lighter';
+  /* the part it is born on lights up FIRST, under everything:
+     a wide violet bloom soaking into the component, so the eye
+     reads the discharge starting inside that piece of hardware
+     before following the column to her */
+  var br2=(46+18*rnd())*flick;
+  var bg2=ctx.createRadialGradient(sx,sy,1,sx,sy,br2);
+  bg2.addColorStop(0,'rgba(226,232,255,'+(0.75*env*flick)+')');
+  bg2.addColorStop(0.3,'rgba(168,150,255,'+(0.42*env*flick)+')');
+  bg2.addColorStop(0.65,'rgba(128,96,255,'+(0.2*env*flick)+')');
+  bg2.addColorStop(1,'rgba(120,90,255,0)');
+  ctx.fillStyle=bg2;
+  ctx.beginPath(); ctx.arc(sx,sy,br2,0,Math.PI*2); ctx.fill();
   /* branches first, under the main channel; they spit sideways
      off the arc, whichever way the arc itself is travelling */
   var nb=3+((rnd()*3)|0);
@@ -1310,27 +1358,43 @@ function drawBolt(){
     var bl=34+rnd()*78;
     var branch=boltPath(rnd,bp.x,bp.y,
       bp.x+dir*bl*(0.55+rnd()*0.75),bp.y+(rnd()-0.28)*bl,11);
-    strokePath(branch,9,'rgba(122,92,255,0.15)',env*flick*0.55);
-    strokePath(branch,4.4,'rgba(122,92,255,0.5)',env*flick*0.55);
-    strokePath(branch,1.8,'rgba(214,226,255,0.9)',env*flick*0.8);
+    strokePath(branch,13.5,'rgba(122,92,255,0.15)',env*flick*0.55);
+    strokePath(branch,6.6,'rgba(122,92,255,0.5)',env*flick*0.55);
+    strokePath(branch,2.7,'rgba(214,226,255,0.9)',env*flick*0.8);
   }
-  /* main column, thick like the original: wide halo -> fat
-     plasma body -> light layer -> white filaments -> core */
-  strokePath(main,36,'rgba(108,72,255,0.10)',env*flick);
-  strokePath(main,23,'rgba(108,72,255,0.20)',env*flick);
-  strokePath(main,13.5,'rgba(128,102,255,0.42)',env*flick);
-  strokePath(main,7.5,'rgba(168,186,255,0.66)',env*flick);
-  strokePath(fil1,5,'rgba(190,205,255,0.55)',env*flick);
-  strokePath(fil2,4,'rgba(190,205,255,0.5)',env*flick);
-  strokePath(fil1,2.4,'rgba(255,255,255,0.95)',env*flick);
-  strokePath(fil2,1.9,'rgba(255,255,255,0.9)',env*flick);
-  strokePath(main,3.4,'rgba(255,255,255,1)',env*flick);
-  /* source glow: the circuit part it jumps from lights up */
-  var sr=24+10*rnd();
+  /* little discharge filaments crawling over the component
+     itself, out of the contact point — the part is arcing,
+     not just glowing */
+  var nc=4+((rnd()*3)|0);
+  for(var c2=0;c2<nc;c2++){
+    var ca=rnd()*Math.PI*2, cl=20+rnd()*38;
+    var crawl=boltPath(rnd,sx,sy,
+      sx+Math.cos(ca)*cl,sy+Math.sin(ca)*cl,7);
+    strokePath(crawl,5.5,'rgba(140,112,255,0.4)',env*flick*0.8);
+    strokePath(crawl,2.2,'rgba(230,238,255,0.95)',env*flick);
+  }
+  /* main column, nº 6 thick like the original: wide halo ->
+     fat plasma body -> light layer -> white filaments -> core
+     (every v19 width x1.5, the examples-sheet nº 6 he picked) */
+  strokePath(main,54,'rgba(108,72,255,0.10)',env*flick);
+  strokePath(main,34.5,'rgba(108,72,255,0.20)',env*flick);
+  strokePath(main,20,'rgba(128,102,255,0.42)',env*flick);
+  strokePath(main,11,'rgba(168,186,255,0.66)',env*flick);
+  strokePath(fil3,6,'rgba(176,192,255,0.42)',env*flick);
+  strokePath(fil1,7.5,'rgba(190,205,255,0.55)',env*flick);
+  strokePath(fil2,6,'rgba(190,205,255,0.5)',env*flick);
+  strokePath(fil3,2.6,'rgba(255,255,255,0.85)',env*flick);
+  strokePath(fil1,3.6,'rgba(255,255,255,0.95)',env*flick);
+  strokePath(fil2,2.9,'rgba(255,255,255,0.9)',env*flick);
+  strokePath(main,5.1,'rgba(255,255,255,1)',env*flick);
+  /* contact point: blown-out white where the arc leaves the
+     part, tight and hot, pulsing with the flicker */
+  var sr=(26+12*rnd())*flick;
   var sg=ctx.createRadialGradient(sx,sy,1,sx,sy,sr);
-  sg.addColorStop(0,'rgba(255,255,255,'+(0.9*env*flick)+')');
-  sg.addColorStop(0.35,'rgba(196,206,255,'+(0.55*env*flick)+')');
-  sg.addColorStop(0.7,'rgba(140,110,255,'+(0.26*env*flick)+')');
+  sg.addColorStop(0,'rgba(255,255,255,'+(0.98*env*flick)+')');
+  sg.addColorStop(0.22,'rgba(255,255,255,'+(0.85*env*flick)+')');
+  sg.addColorStop(0.45,'rgba(196,206,255,'+(0.55*env*flick)+')');
+  sg.addColorStop(0.75,'rgba(140,110,255,'+(0.26*env*flick)+')');
   sg.addColorStop(1,'rgba(120,90,255,0)');
   ctx.fillStyle=sg;
   ctx.beginPath(); ctx.arc(sx,sy,sr,0,Math.PI*2); ctx.fill();
@@ -1344,12 +1408,12 @@ function drawBolt(){
   ctx.fillStyle=ig;
   ctx.beginPath(); ctx.arc(tx,ty,ir,0,Math.PI*2); ctx.fill();
   /* sparks spitting off her shell, and off the circuit part
-     the arc jumped from */
-  ctx.strokeStyle='rgba(226,234,255,0.95)'; ctx.lineWidth=1.3; ctx.lineCap='round';
-  for(var sp=0;sp<14;sp++){
+     the arc was born on (more of them there: it is arcing) */
+  ctx.strokeStyle='rgba(226,234,255,0.95)'; ctx.lineWidth=1.7; ctx.lineCap='round';
+  for(var sp=0;sp<20;sp++){
     var fromSrc=sp>=9;
     var cx0=fromSrc?sx:tx, cy0=fromSrc?sy:ty;
-    var ang=rnd()*Math.PI*2, r0=fromSrc?4+rnd()*8:8+rnd()*16*Math.min(bug.size,2.4), r1=r0+7+rnd()*17;
+    var ang=rnd()*Math.PI*2, r0=fromSrc?3+rnd()*9:8+rnd()*16*Math.min(bug.size,2.4), r1=r0+(fromSrc?10+rnd()*24:7+rnd()*17);
     ctx.globalAlpha=env*flick*(0.5+rnd()*0.5);
     ctx.beginPath();
     ctx.moveTo(cx0+Math.cos(ang)*r0,cy0+Math.sin(ang)*r0);
