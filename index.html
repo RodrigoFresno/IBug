@@ -558,9 +558,15 @@ function boltActive(){
 }
 /* Smoke style he picks from the folha de fumacinha (v22):
    1 filetes finos, 2 nuvem suave, 3 espirais, 4 brasinha+filetes,
-   5 véu, 6 completa (filetes+nuvem+brasinha+véu) — the default
-   implemented here; swapping is this one number. */
-var SMOKE_STYLE=6;
+   5 véu, 6 completa (filetes+nuvem+brasinha+véu).
+   v23, his correction ("achei que fazia todos aqueles efeitos,
+   é só um cada um"): the default is now 7 — TODOS juntos ao
+   mesmo tempo nela queimadinha: filetes finos em volta + nuvem
+   suave + espirais subindo + brasinhas/faíscas + véu de fumaça,
+   equilibrados, e ela CHAMUSCANDO (brasas vivas pulsando no
+   corpo queimado, ver drawChamuscando). 1-6 stay switchable
+   for comparison; swapping is this one number. */
+var SMOKE_STYLE=7;
 /* Tickle (his order, the instructions' "faça cócegas no inseto"):
    rubbing/dragging the finger ON her — joaninha or barata, in
    the game or on the instructions screen — makes her squirm
@@ -758,6 +764,7 @@ function startShock(vx,vy){
   bug.vx=(vx||0)*0.32; bug.vy=(vy||0)*0.32;
   shockTimer=4.5+Math.random()*4;
   boltSeed=(Math.random()*1e9)|0; pickBoltSource(); makeSmokePuffs();
+  resetSmokeKinds(); /* v23: mistura completa desde o início */
   loadPlasma();
   playShock();
 }
@@ -1703,8 +1710,11 @@ function makePuffSprites(){
    body, not only off her back; and holding her inside, MUITA
    fumaça pouring off her until the screen is full. One emitter,
    five particle kinds, mixed by SMOKE_STYLE (the folha de
-   fumacinha he picks from; 6 completa is the default). All
-   sprites pre-rendered once, no shadowBlur, capped count. */
+   fumacinha he picks from). v23: the default mix (7) is ALL
+   of them at once — filetes + nuvem + espirais + brasinhas +
+   véu — balanced so every effect reads without hiding her
+   chamuscando underneath. All sprites pre-rendered once, no
+   shadowBlur, capped count. */
 var smokeParts=[], smokeEmitAcc=0, smokeClock=0;
 var wispSprites=null, spiralSprites=null, veilSprite=null, emberSprite=null;
 var SMOKE_STYLES={
@@ -1713,7 +1723,11 @@ var SMOKE_STYLES={
   3:[['spiral',0.72],['wisp',0.28]],
   4:[['wisp',0.68],['ember',0.32]],
   5:[['veil',0.55],['wisp',0.45]],
-  6:[['wisp',0.52],['puff',0.26],['ember',0.12],['veil',0.10]]
+  6:[['wisp',0.52],['puff',0.26],['ember',0.12],['veil',0.10]],
+  /* v23 tudo junto: filetes mandam na silhueta, nuvem dá o
+     volume, espirais sobem enrolando, brasinhas/faíscas do
+     chamuscando, véu amarra tudo — nenhum apaga o outro */
+  7:[['wisp',0.33],['puff',0.20],['spiral',0.18],['ember',0.17],['veil',0.12]]
 };
 function makeSmokeSprites(){
   if(wispSprites)return;
@@ -1795,7 +1809,7 @@ function bodyPerimeterPoint(){
   return{x:bug.x+(lx*ca-ly*sa)*base, y:bug.y+(lx*sa+ly*ca)*base};
 }
 function spawnSmoke(kind,fill){
-  if(smokeParts.length>150)return;
+  if(smokeParts.length>175)return;
   var p=bodyPerimeterPoint();
   var bs=Math.min(1.7,0.7+0.38*bug.size);
   var outx=(p.x-bug.x), outy=(p.y-bug.y);
@@ -1820,14 +1834,16 @@ function spawnSmoke(kind,fill){
     q.vx=outx*8+(Math.random()-0.5)*8;
     q.vy=-(32+Math.random()*28)*(fill?1.7:1);
     q.s0=(30+Math.random()*17)*bs; q.s1=q.s0*(2.0+Math.random()*0.7);
-    q.aMax=0.55; q.vr=(Math.random()<0.5?-1:1)*(0.55+Math.random()*0.6);
+    q.aMax=0.50; q.vr=(Math.random()<0.5?-1:1)*(0.55+Math.random()*0.6);
     q.variant=(Math.random()*3)|0;
   }else if(kind==='ember'){
-    q.life=0.7+Math.random()*0.8;
-    q.vx=outx*16+(Math.random()-0.5)*26;
-    q.vy=-(58+Math.random()*74)*(fill?1.4:1);
-    q.s0=3.4+Math.random()*3.4; q.s1=q.s0*0.55;
-    q.aMax=0.95;
+    /* v23 chamuscando: brasinhas/faíscas vivas soltando do
+       corpo queimado e subindo, mais rápidas e brilhantes */
+    q.life=0.75+Math.random()*0.95;
+    q.vx=outx*20+(Math.random()-0.5)*32;
+    q.vy=-(70+Math.random()*92)*(fill?1.4:1);
+    q.s0=3.6+Math.random()*4.2; q.s1=q.s0*0.5;
+    q.aMax=1;
   }else{ /* veil */
     q.life=2.8+Math.random()*1.6;
     q.vx=outx*(fill?20:7)+(Math.random()-0.5)*10;
@@ -1837,11 +1853,23 @@ function spawnSmoke(kind,fill){
   }
   smokeParts.push(q);
 }
+/* v23: deficit picker instead of pure dice — each spawn goes
+   to whichever kind is furthest below its share, so TODOS os
+   efeitos estão presentes desde os primeiros instantes (véu e
+   espiral inclusive), nunca um zap só de filetes por azar.
+   Counts reset each zap (startShock) and on style switch. */
+var smokeKindCounts={}, smokeKindTotal=0;
+function resetSmokeKinds(){smokeKindCounts={};smokeKindTotal=0;}
 function pickSmokeKind(){
-  var mix=SMOKE_STYLES[SMOKE_STYLE]||SMOKE_STYLES[6];
-  var r=Math.random(), acc=0;
-  for(var i=0;i<mix.length;i++){acc+=mix[i][1]; if(r<=acc)return mix[i][0];}
-  return mix[0][0];
+  var mix=SMOKE_STYLES[SMOKE_STYLE]||SMOKE_STYLES[7];
+  var best=mix[0][0], bestDef=-1e9;
+  for(var i=0;i<mix.length;i++){
+    var def=mix[i][1]*(smokeKindTotal+1)-(smokeKindCounts[mix[i][0]]||0);
+    if(def>bestDef){bestDef=def;best=mix[i][0];}
+  }
+  smokeKindCounts[best]=(smokeKindCounts[best]||0)+1;
+  smokeKindTotal++;
+  return best;
 }
 function updateSmoke(dt){
   smokeClock+=dt;
@@ -1851,9 +1879,11 @@ function updateSmoke(dt){
   if(!shockHold&&smokeFill<0.004)smokeFill=0;
   var rate=0;
   if(bug.mode==='shock'&&deskAnim<=0){
-    if(shockHold)rate=82; /* muita fumaça saindo dela */
+    /* v23: rate up a little so five kinds at once each stay
+       present (filetes+nuvem+espirais+brasinhas+véu) */
+    if(shockHold)rate=94; /* muita fumaça saindo dela */
     else if(bug.t>0.55&&bug.t<3.05)
-      rate=16*(1-smoothstep(2.65,3.05,bug.t))*smoothstep(0.55,1.0,bug.t);
+      rate=21*(1-smoothstep(2.65,3.05,bug.t))*smoothstep(0.55,1.0,bug.t);
   }
   smokeEmitAcc+=rate*dt;
   while(smokeEmitAcc>=1){
@@ -1890,8 +1920,13 @@ function drawSmokeParts(){
       ctx.drawImage(wispSprites[p.variant%4],-size/2,-size*2.05,size,size*2.05);
     }else if(p.kind==='ember'){
       ctx.globalCompositeOperation='lighter';
-      ctx.globalAlpha=a*(0.6+0.4*Math.sin(p.age*42+p.seed*7));
+      ctx.globalAlpha=a*(0.55+0.45*Math.sin(p.age*46+p.seed*7));
       ctx.drawImage(emberSprite,-size*1.35,-size*1.35,size*2.7,size*2.7);
+      /* faísca: risquinho quente no rastro da brasinha subindo */
+      ctx.globalAlpha=a*0.65;
+      ctx.strokeStyle='rgba(255,176,84,0.9)'; ctx.lineWidth=1.15; ctx.lineCap='round';
+      ctx.beginPath(); ctx.moveTo(0,0);
+      ctx.lineTo(-p.vx*0.035,-p.vy*0.035); ctx.stroke();
     }else{
       ctx.rotate(p.rot);
       ctx.globalAlpha=a;
@@ -1901,6 +1936,65 @@ function drawSmokeParts(){
     }
     ctx.restore();
   }
+  ctx.globalAlpha=1;
+}
+/* ---- v23 chamuscando: brasas vivas no corpo queimado ----
+   His order: "dá pra deixar ela chamuscando também". Live
+   coals pulsing INSIDE the burnt shell/head — each ember
+   breathes on its own rhythm and now and then flares up —
+   while the ember particles above carry the faíscas rising
+   off her. Points are seeded once in her container coords
+   (190x300, conservative ellipse + head, inside both the
+   ladybug and the cockroach silhouette), drawn in her exact
+   drawn transform (rtx/rty/rangle/squash, so they ride the
+   tremble and the shrink glued to the carvão), 'lighter'
+   over the smoke so the heat glows through the fumacinha.
+   Strength rides burntAmount(): fades in as she blackens,
+   stays vivo the whole hold, dies as her colours come back. */
+var chamuscandoPts=null;
+function makeChamuscandoPts(){
+  chamuscandoPts=[];
+  var rnd=boltRand(20261230);
+  for(var i=0;i<26;i++){
+    var head=i%5===4; /* a few coals in the head too */
+    var th=rnd()*Math.PI*2, rr=Math.sqrt(rnd())*0.9;
+    chamuscandoPts.push({
+      x:95+Math.cos(th)*(head?32:54)*rr,
+      y:(head?80:170)+Math.sin(th)*(head?28:94)*rr,
+      r:4.5+rnd()*5,
+      ph:rnd()*6.28, sp:1.5+rnd()*3.4
+    });
+  }
+}
+function drawChamuscando(){
+  var burnt=burntAmount();
+  if(burnt<=0.02||deskAnim>0)return;
+  makeSmokeSprites();
+  if(!chamuscandoPts)makeChamuscandoPts();
+  var base=0.66*bug.size;
+  ctx.save();
+  ctx.translate(bug.rtx,bug.rty);
+  ctx.rotate(bug.rangle+bug.rwiggle+bug.bank*0.04);
+  ctx.scale(base*(1+bug.rsquash*0.16),base*(1-bug.rsquash*0.13));
+  ctx.translate(-95,-152);
+  ctx.globalCompositeOperation='lighter';
+  var strength=Math.sqrt(burnt);
+  for(var i=0;i<chamuscandoPts.length;i++){
+    var p=chamuscandoPts[i];
+    var pulse=0.5+0.5*Math.sin(smokeClock*p.sp+p.ph);
+    pulse*=pulse*pulse; /* mostly dim coals, few breathing bright */
+    var flare=Math.pow(Math.max(0,Math.sin(smokeClock*0.55+p.ph*2.7)),10);
+    var heat=0.16+0.84*pulse+0.55*flare;
+    var a=strength*heat;
+    if(a<=0.03)continue;
+    var size=p.r*(0.75+0.55*pulse+0.45*flare);
+    ctx.globalAlpha=Math.min(0.45,a*0.45); /* halo da brasa */
+    ctx.drawImage(emberSprite,p.x-size,p.y-size,size*2,size*2);
+    var core=size*0.32;
+    ctx.globalAlpha=Math.min(0.7,a*0.65); /* miolo quente, laranja */
+    ctx.drawImage(emberSprite,p.x-core,p.y-core,core*2,core*2);
+  }
+  ctx.restore();
   ctx.globalAlpha=1;
 }
 /* the held smoke taking the whole screen: a fog wash plus
@@ -1962,10 +2056,14 @@ function drawShockOverlay(){
      v22: burst plume, then the screen-fill fog, then the
      fumacinha particles around her body, bolt over it all.
      Particles/fog keep drawing after the shock ends while
-     they dissipate. */
+     they dissipate.
+     v23: fumacinha is TODOS os efeitos juntos (filetes+nuvem+
+     espirais+brasinhas+véu) and the chamuscando coals glow
+     through it on her burnt body, under the bolt. */
   if(bug.mode==='shock')drawSmoke();
   drawSmokeFill();
   drawSmokeParts();
+  drawChamuscando();
   if(bug.mode==='shock')drawBolt();
 }
 /* ONE sharp sprite frame at a time. v12 crossfaded neighbouring
@@ -2738,8 +2836,10 @@ window.__ibug={bug:bug,crumbs:crumbs,settings:S,
   get smokeParts(){return smokeParts.length},
   get boltSrcName(){return boltSrcName},get plasmaReady(){return plasmaReady},
   get tickleHeld(){return tickleHeld},
+  get smokeKindCounts(){return smokeKindCounts},
+  get chamuscando(){return burntAmount()>0.02},
   get smokeStyle(){return SMOKE_STYLE},
-  set smokeStyle(n){if(SMOKE_STYLES[n])SMOKE_STYLE=n;},
+  set smokeStyle(n){if(SMOKE_STYLES[n]){SMOKE_STYLE=n;resetSmokeKinds();}},
   openMenu:openMenu,show:show,startShock:startShock,cornerTap:cornerTap,goWelcome:goWelcome,
   startHoldShock:startHoldShock,endHoldShock:endHoldShock,tickleRub:tickleRub,tickleEnd:tickleEnd,
   tilt:tilt,onOrientation:onOrientation,startTiltCalibration:startTiltCalibration,
