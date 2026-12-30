@@ -20,7 +20,10 @@
      whole (never cropped) as a second guarantee. -->
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="iBug">
-<meta name="theme-color" content="#000000">
+<!-- v25: not pure black — in a Safari tab the theme colour tints
+     the floating bottom bar, and #000 read as the black band he
+     kept reporting even with content behind the bar. -->
+<meta name="theme-color" content="#1c1611">
 <title>iBug</title>
 <!-- ONE home-screen icon only, under a NEW file name (v13): the
      original icon in HD (ladybug on green, grey frame) from the
@@ -44,16 +47,32 @@
      the entry art and the sprite sheets at launch. -->
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{margin:0;padding:0;background:#000;height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none}
-  body{position:fixed;inset:0;font-family:Helvetica,Arial,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-  /* --app-w/--app-h are set by JS from the real visible size (the
-     physical screen in standalone, where iOS under-reports the
-     viewport); 100dvh is only the pre-JS fallback. */
-  /* v24 (his black band at the bottom, again): the app box itself
-     never ends above the glass — height is the LARGER of the JS
-     size and 100dvh, so no strip of page black can show under
-     the background/stage while iOS settles its viewport report. */
-  #app{position:fixed;inset:0;width:var(--app-w,100vw);height:max(var(--app-h,100dvh),100dvh);min-height:100dvh;background:#000;overflow:hidden;touch-action:none}
+  /* v25 (the black band came BACK on his 16e): 100dvh was the
+     trap. dvh is the SMALL/dynamic viewport — in a Safari tab it
+     stops above the floating bottom bar, and in standalone iOS
+     under-reports it by a status bar — so anything sized in dvh
+     ends short of the glass and the page black shows underneath
+     as a dead band. Everything that must reach the last pixel
+     now sizes from the LARGE viewport (100lvh, behind the bars)
+     or the physical screen (JS --app-h, see viewSize), never
+     dvh. dvh survives only as the honest VISIBLE height
+     (--vis-h) for fitting the menu buttons above the bar.
+     The page background is the leather texture, not black: if
+     any strip were ever left uncovered it would read as the
+     app's own leather, never as a black band. */
+  html,body{margin:0;padding:0;background-color:#1c1611;
+    background-image:url(assets/leather.webp);background-size:260px 320px;background-repeat:repeat;
+    height:100%;height:100vh;height:100lvh;overflow:hidden;overscroll-behavior:none}
+  body{position:fixed;left:0;top:0;right:0;font-family:Helvetica,Arial,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  /* --app-w/--app-h are set by JS from the full glass size (the
+     physical screen on a top-level iPhone, standalone or Safari
+     tab); 100lvh is only the pre-JS fallback. Height is the
+     LARGER of the JS size and 100lvh, anchored at the top, so
+     the app box itself never ends above the last pixel. */
+  #app{position:fixed;left:0;top:0;right:0;width:max(var(--app-w,100vw),100vw);min-width:100vw;
+    height:max(var(--app-h,100lvh),100lvh);min-height:100lvh;
+    background-color:#1c1611;background-image:url(assets/leather.webp);
+    background-size:260px 320px;background-repeat:repeat;overflow:hidden;touch-action:none}
   #cv{position:absolute;left:0;top:0;display:block;touch-action:none}
   /* transparent overlay she walks (and eats) on over the
      instructions art; pointer-events none so taps land below */
@@ -71,8 +90,11 @@
      ladybug's original edge crop meets the glass, no leather strip);
      wider screens keep the whole art visible */
   @media (min-aspect-ratio:2/5) and (max-aspect-ratio:11/20){
-    .stage.cover{top:50%;width:max(100vw,46.21vh);width:max(100vw,46.21dvh)}
-    #splash img{width:max(100vw,46.21vh);width:max(100vw,46.21dvh)}
+    /* welcome art covers the whole app box (top:50% of the FULL
+       height, not the visible height) so it reaches the bottom
+       edge behind the Safari bar too */
+    .stage.cover{top:50%;width:max(100vw,46.21vh);width:max(100vw,calc(var(--app-h,100lvh)*0.4621))}
+    #splash img{width:max(100vw,46.21vh);width:max(100vw,calc(var(--app-h,100lvh)*0.4621))}
   }
   .overlay.flipInR{animation:flipInR 1s ease-in-out}
   .overlay.flipOutR{animation:flipOutR 1s ease-in-out;pointer-events:none}
@@ -89,7 +111,7 @@
      the rest; the art itself is never cropped or distorted. */
   #splash{position:absolute;inset:0;z-index:8;display:none;background-image:url(assets/leather.webp);background-size:260px 320px;background-repeat:repeat}
   #splash.on{display:block}
-  #splash img{position:absolute;left:50%;top:50%;width:min(100vw,46.21vh);width:min(100vw,46.21dvh);aspect-ratio:1170/2532;transform:translate(-50%,-50%);display:block}
+  #splash img{position:absolute;left:50%;top:50%;width:min(100vw,46.21vh);width:min(100vw,calc(var(--vis-h,100dvh)*0.4621));aspect-ratio:1170/2532;transform:translate(-50%,-50%);display:block}
   .overlay{position:absolute;inset:0;display:none}
   .overlay.on{display:block}
   .backdrop{position:absolute;inset:0;background-image:url(assets/leather.webp);background-size:260px 320px;background-repeat:repeat}
@@ -98,10 +120,15 @@
      INSTRUCTIONS sat half-hidden behind the bottom bar. The leather
      backdrop fills whatever the reserve leaves. */
   #app{--safe-b:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
-  .stage{position:absolute;left:50%;top:calc(50% - var(--safe-b)/2);
-    width:min(100vw,calc((100vh - var(--safe-b))*0.4621));
-    width:min(100vw,calc((100dvh - var(--safe-b))*0.4621));
+  /* v25: the menu/instructions stage fits the VISIBLE height
+     (--vis-h from JS: dvh/innerHeight, above the Safari bar /
+     shell tab bar) centred in that visible area, while the
+     leather backdrop behind it now runs the full app height to
+     the last pixel — fitted buttons, no black strip under. */
+  .stage{position:absolute;left:50%;top:calc(var(--vis-h,100dvh)/2 - var(--safe-b)/2);
+    width:min(100vw,calc((var(--vis-h,100dvh) - var(--safe-b))*0.4621));
     aspect-ratio:1170/2532;transform:translate(-50%,-50%);container-type:inline-size}
+  .stage.cover{top:50%}
   .stage>img.art{position:absolute;inset:0;width:100%;height:100%;display:block}
   /* Standalone (added to the home screen): no reserve, no leather
      strips — every stage covers the whole glass at the art's own
@@ -111,8 +138,10 @@
      stage bottom, clear of the home indicator. Inside the Muse
      preview the shell frame and its tab bar remain (that preview
      cannot be full screen); the reserve above only applies there. */
-  html.standalone .stage{top:50%;width:max(var(--app-w,100vw),calc(var(--app-h,100dvh)*0.4621))}
-  html.standalone #splash img{width:max(var(--app-w,100vw),calc(var(--app-h,100dvh)*0.4621))}
+  html.standalone .stage{top:50%;width:max(var(--app-w,100vw),calc(var(--app-h,100lvh)*0.4621))}
+  /* splash art covers the full glass whenever JS sized us from
+     the physical screen (standalone OR a Safari tab, v25) */
+  html.standalone #splash img,html.fullglass #splash img{top:50%;width:max(var(--app-w,100vw),calc(var(--app-h,100lvh)*0.4621))}
   .hot{position:absolute;background:transparent;border:0;padding:0;margin:0;cursor:pointer;min-height:0}
   .hot:active{background:rgba(255,255,255,.16);border-radius:3cqw}
   /* era UISwitch */
@@ -876,78 +905,130 @@ function onOrientation(beta,gamma){
     }
   }
 }
-var view={w:320,h:480,s:1,dpr:1,cssW:0,cssH:0};
+var view={w:320,h:480,s:1,dpr:1,cssW:0,cssH:0,visH:0,full:false,offsetTop:0};
 
-/* Full-screen sizing. In a tab and in the Muse preview the
-   honest visible area is visualViewport. Standalone is the
-   exception (v18, his black band at the bottom): with
-   viewport-fit=cover and the TRANSLUCENT status bar the webview
-   really is the whole glass, running under the clock — but iOS
-   still reports innerHeight/visualViewport.height as the screen
-   MINUS the status bar (47pt on his 16e). Sizing from that
-   report left the canvas 47pt short, anchored at the top, with
-   a dead black band under the dock. So standalone sizes from
-   the physical screen itself. (v12 forced the screen height
-   too, but under a SOLID black bar, where the webview truly
-   starts below the clock — that pushed the stage off the
-   bottom. Translucent is what makes the full height true.)
-   The guards keep this to a full-screen phone launch: the
-   reported width must already be the screen width and the
-   missing height no more than a status bar, so a genuinely
-   shorter window (split view, preview) is never stretched. */
+/* Full-screen sizing — v25, the black band came back, so this
+   is now belt, braces and a second belt. What was wrong:
+   (1) In a Safari TAB the honest reports (innerHeight /
+       visualViewport / 100dvh) stop ABOVE the floating bottom
+       bar. v24 refused to stretch a window missing more than
+       140pt ("Safari with toolbars up is never stretched") —
+       so in Safari the canvas ended above the bar and the
+       page black showed under/around it: the band. Entering
+       from the link he sends Maria is exactly that tab.
+   (2) The published service worker was cache-first, so the
+       first entry after an update still ran the PREVIOUS
+       version (see the SW registration at the bottom and
+       sw.js v25: network-first HTML + self-reload on update).
+   The rule now, for a top-level page on an iPhone in portrait
+   whose reported width already IS the glass width: the app is
+   the whole physical screen (screen.width x screen.height),
+   standalone or Safari tab alike. With viewport-fit=cover the
+   layout viewport is full-bleed behind the translucent bars,
+   so the photo/stage painted to that height reaches the last
+   pixel under the bar, undistorted (the screenshot and the
+   tall art are composed at exactly this ratio), and she walks
+   over all of it, dock included. The VISIBLE height is kept
+   separately (visH) only to fit the menu buttons above the
+   bar. Guards: embedded preview excluded outright (it sizes
+   to its iframe box, leather backdrop to its last pixel);
+   portrait phone glass only (ow<=520, width must match the
+   screen, visible height at least half the glass) so a
+   desktop window, split view or a genuinely shorter window
+   is never stretched; the snap is iOS (any entry) or an
+   installed standalone launch — an Android Chrome tab keeps
+   its honest dvh area, where the opaque toolbar leaves no
+   translucent strip to fill. */
 var EMBEDDED=false; try{EMBEDDED=window.self!==window.top;}catch(e){EMBEDDED=true;}
 var STANDALONE=(navigator.standalone===true)||
   (window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);
+var IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent||'')||
+  ((navigator.platform==='MacIntel')&&(navigator.maxTouchPoints>1));
 if(STANDALONE&&!EMBEDDED)document.documentElement.classList.add('standalone');
+/* Large-viewport probe: 100lvh is the height behind the
+   dynamic bars; innerHeight/visualViewport only ever report
+   the dynamic (dvh) height. Measured, never assumed. */
+var lvhProbe=null;
+function largeViewportH(){
+  try{
+    if(!lvhProbe){
+      lvhProbe=document.createElement('div');
+      lvhProbe.style.cssText='position:fixed;left:0;top:0;width:1px;'+
+        'height:100vh;height:100lvh;visibility:hidden;pointer-events:none';
+      document.body.appendChild(lvhProbe);
+    }
+    return lvhProbe.offsetHeight||0;
+  }catch(e){return 0;}
+}
 function viewSize(){
   var de=document.documentElement;
   var vv=window.visualViewport;
-  /* v24: take the LARGEST honest report, never the smallest.
-     iOS under-reports the height by a status bar in standalone
-     and the reports disagree with each other during launch /
-     toolbar collapse (inner vs visualViewport vs clientHeight);
-     picking visualViewport alone (v18-v23) could size the canvas
-     short and leave the dead black band under the dock he keeps
-     reporting. In the Muse preview all three agree on the
-     iframe box, so nothing stretches there. */
+  /* Take the LARGEST honest report, never the smallest: iOS
+     under-reports by a status bar in standalone and the
+     reports disagree during launch / toolbar collapse. */
   var vw=Math.max(window.innerWidth||0,(de&&de.clientWidth)||0,
                   (vv&&vv.width)||0);
-  var vh=Math.max(window.innerHeight||0,(de&&de.clientHeight)||0,
-                  (vv&&vv.height)||0);
+  var visH=Math.max(window.innerHeight||0,(de&&de.clientHeight)||0,
+                    (vv&&vv.height)||0);
+  /* the large viewport only extends the canvas where the bars
+     are translucent and content truly shows behind them (iOS);
+     on Android Chrome the toolbar is opaque and dvh is the
+     honest area — lvh there would push the dock off-fold */
+  var vh=Math.max(visH,(EMBEDDED||!(IS_IOS||STANDALONE))?0:largeViewportH());
   var sw=0,sh=0;
   try{sw=window.screen.width||0;sh=window.screen.height||0;}catch(e){}
   var full=false;
-  if(!EMBEDDED&&sw>0&&sh>0&&vw>0&&vh>0){
+  if(!EMBEDDED&&sw>0&&sh>0&&vw>0&&visH>0){
     /* screen dims in the current orientation */
     var ow=sw,oh=sh;
-    if((vw>=vh)!==(sw>=sh)){ow=sh;oh=sw;}
-    /* v24: no longer gated on the standalone flag alone — if
-       navigator.standalone/display-mode ever fail to report on
-       his home-screen launch, the old code fell back to the
-       short report and the black band came back. A top-level
-       page already as wide as the glass and missing at most a
-       status bar of height IS the full glass (translucent bar,
-       viewport-fit=cover): size from the physical screen. A
-       genuinely shorter window (Safari with toolbars up, split
-       view) misses by far more than 140 and is never stretched;
-       the embedded preview is excluded outright. */
-    /* portrait phone glass only: a wide desktop window must
-       never be classified as the phone's full screen (that
-       stretched the stage and cropped the welcome art) */
-    if(ow<oh&&ow<=520&&Math.abs(vw-ow)<=2&&vh<=oh&&oh-vh<=140){
+    if((vw>=visH)!==(sw>=sh)){ow=sh;oh=sw;}
+    if(ow<oh&&ow<=520&&Math.abs(vw-ow)<=2&&visH>=oh*0.5){
+      /* portrait phone, as wide as the glass: on iOS this is
+         the full glass whatever the bars report (standalone
+         under-report OR Safari tab); elsewhere only an
+         installed/standalone launch snaps (an Android Chrome
+         tab's opaque toolbar makes dvh the honest area). */
+      if(IS_IOS||STANDALONE){
+        vw=ow;vh=oh;full=true;
+      }
+    }else if(STANDALONE&&ow<=520&&visH>=vw){
+      /* standalone flag true but the width report lied: trust
+         the physical screen in portrait */
       vw=ow;vh=oh;full=true;
     }
+    if(full&&STANDALONE)visH=vh;
+    if(vh>oh&&ow<=520&&Math.abs(vw-ow)<=2)vh=oh;
   }
-  if(STANDALONE&&!EMBEDDED&&vw<=520&&vh>=vw)full=true;
   if(!(vw>0))vw=sw>0?Math.min(sw,sh||sw):390;
   if(!(vh>0))vh=sh>0?Math.max(sw,sh):844;
-  return{w:Math.round(vw),h:Math.round(vh),full:full};
+  if(!(visH>0)||visH>vh)visH=vh;
+  return{w:Math.round(vw),h:Math.round(vh),
+         visH:Math.round(visH),full:full};
 }
 function resize(){
   var vs=viewSize();
-  /* stage covers the whole glass whenever we sized from the
-     physical screen, even if the standalone flag lied */
-  document.documentElement.classList.toggle('standalone',!!vs.full);
+  var root=document.documentElement;
+  /* fullglass = sized from the physical screen (canvas, photo
+     and splash cover to the last pixel, Safari tab included);
+     standalone additionally lets the menu stage cover the
+     whole glass, since no browser bar can hide its buttons. */
+  root.classList.toggle('fullglass',!!vs.full);
+  root.classList.toggle('standalone',!!(STANDALONE&&!EMBEDDED));
+  root.style.setProperty('--app-w',vs.w+'px');
+  root.style.setProperty('--app-h',vs.h+'px');
+  root.style.setProperty('--vis-h',vs.visH+'px');
+  /* If iOS shifts the page under the translucent status bar in
+     standalone (visualViewport.offsetTop), pull the app back
+     up by exactly that shift so its top is the glass top and
+     its bottom is the last pixel, never a strip either way.
+     Pointer mapping reads the canvas rect, so taps stay true. */
+  var vv=window.visualViewport;
+  var off=(STANDALONE&&vs.full&&vv)?Math.round(vv.offsetTop||0):0;
+  if(off!==view.offsetTop){
+    view.offsetTop=off;
+    app.style.transform=off?('translateY('+(-off)+'px)'):'';
+  }
+  view.visH=vs.visH; view.full=vs.full;
   /* Render at the phone's REAL physical resolution. This was
      capped at DPR 2 on a DPR 3 phone (16e): the whole game was
      rendered at 780px wide and upscaled to 1170 — that upscale
@@ -962,8 +1043,6 @@ function resize(){
   bugCv.width=cv.width; bugCv.height=cv.height;
   bugCtx.imageSmoothingEnabled=true;
   try{bugCtx.imageSmoothingQuality='medium'}catch(e){}
-  document.documentElement.style.setProperty('--app-w',vs.w+'px');
-  document.documentElement.style.setProperty('--app-h',vs.h+'px');
   /* canvas resize resets context state; set smoothing once here
      (never per frame: v16 re-set imageSmoothingQuality on every
      draw). The assembled sprite canvas is already ~1:1 with the
@@ -979,13 +1058,16 @@ function resize(){
   clampBug();
 }
 window.addEventListener('resize',resize);
-window.addEventListener('orientationchange',function(){setTimeout(resize,60);setTimeout(resize,350);});
+window.addEventListener('orientationchange',function(){setTimeout(resize,60);setTimeout(resize,350);setTimeout(resize,900);});
 if(window.visualViewport){window.visualViewport.addEventListener('resize',resize);window.visualViewport.addEventListener('scroll',resize);}
 window.addEventListener('pageshow',resize);
+window.addEventListener('focus',resize);
 resize();
-/* standalone window settles after launch; re-check without churn
-   (resize() no-ops when nothing changed) */
-setTimeout(resize,120); setTimeout(resize,500); setTimeout(resize,1500);
+/* the window settles after launch (bars, status bar, SW claim);
+   re-check without churn (resize() no-ops the canvas when the
+   size is unchanged) */
+setTimeout(resize,120); setTimeout(resize,500);
+setTimeout(resize,1500); setTimeout(resize,3000);
 document.addEventListener('visibilitychange',function(){if(!document.hidden)resize()});
 
 function pickTarget(){
@@ -1323,9 +1405,16 @@ function update(dt){
 /* Backgrounds are pre-rendered once per image/size (a full-res phone
    screenshot redrawn every frame would stutter). A picture chosen
    from Photos — his own home-screen screenshot — is fitted WHOLE
-   to the screen (v15: never cover-cropped, so its clock and dock
-   are never cut, whatever strip iOS reserves; with the translucent
-   status bar the ratios match and there is no distortion at all). */
+   (v15: never cover-cropped, so its clock and dock are never cut)
+   and NEVER distorted (v25: the old stretch-to-fit squashed it
+   whenever the canvas ratio differed from the picture's — a
+   Safari tab, the Muse preview, a desktop window). On his 16e
+   the canvas is the physical glass (viewSize), the ratios match
+   exactly and the picture lands corner to corner, dock on the
+   last pixel. Where the ratios genuinely differ, the whole
+   picture sits centred over a blurred cover of ITSELF, so the
+   background still reaches every edge — no black band, no
+   squash, clock and dock intact. */
 var bgCache={};
 function bgCanvas(im,custom){
   /* cache at the exact physical scale (design unit -> glass pixel):
@@ -1335,12 +1424,29 @@ function bgCanvas(im,custom){
   var key=(custom?'c':'o')+'|'+im.src+'|'+Math.round(view.h)+'|'+SS.toFixed(2);
   if(bgCache[key])return bgCache[key];
   var c=document.createElement('canvas');
-  c.width=320*SS; c.height=Math.max(480,Math.round(view.h))*SS;
+  /* exactly the canvas height (v25: the old max(480,...) made a
+     taller cache on wide/short windows, which drawCover then
+     squashed into view.h) */
+  c.width=Math.round(320*SS); c.height=Math.max(2,Math.round(view.h*SS));
   var g=c.getContext('2d'); g.scale(SS,SS);
   var H=c.height/SS, iw=im.naturalWidth, ih=im.naturalHeight;
   if(custom){
-    /* whole picture, corner to corner: no crop, ever */
-    g.drawImage(im,0,0,320,H);
+    var picRatio=iw/ih, boxRatio=320/H;
+    if(Math.abs(picRatio-boxRatio)/boxRatio<0.005){
+      /* ratios match (his 16e full glass): whole picture,
+         corner to corner, dock on the last pixel */
+      g.drawImage(im,0,0,320,H);
+    }else{
+      /* blurred cover of itself to every edge, then the whole
+         picture centred undistorted on top */
+      var cs=Math.max(320/iw,H/ih), cw=iw*cs, ch=ih*cs;
+      try{g.filter='blur(18px) brightness(.66)'}catch(e){}
+      g.drawImage(im,(320-cw)/2-20,(H-ch)/2-20,cw+40,ch+40);
+      try{g.filter='none'}catch(e){}
+      g.fillStyle='rgba(0,0,0,.18)'; g.fillRect(0,0,320,H);
+      var fs=Math.min(320/iw,H/ih), fw=iw*fs, fh=ih*fs;
+      g.drawImage(im,(320-fw)/2,(H-fh)/2,fw,fh);
+    }
   }else{
     if(H>492){
       var bs=Math.max(320/iw,H/ih), bw=iw*bs, bh=ih*bs;
@@ -2842,9 +2948,27 @@ window.addEventListener('devicemotion',function(e){
   lastAcc={x:a.x,y:a.y,z:a.z};
 });
 
-/* GitHub Pages package only */
+/* GitHub Pages package only. v25 cache-proofing: the old
+   cache-first worker served the PREVIOUS version on the first
+   entry after every publish — which is how a fixed black band
+   "came back" on his phone. Now: sw.js is fetched bypassing
+   the HTTP cache (updateViaCache:'none'), an update check runs
+   on every entry, sw.js v25 answers navigations network-first
+   (revalidating, cache only as offline fallback) and, when a
+   new worker replaces an old one, reloads its pages itself —
+   so an old home-screen shortcut can never keep showing a
+   stale build. This listener is the same guard from the page
+   side for every future update: if control passes to a new
+   worker mid-entry, reload once into the fresh build. */
 if(location.hostname.indexOf('github.io')>-1&&'serviceWorker' in navigator){
-  navigator.serviceWorker.register('sw.js').catch(function(){});
+  var hadController=!!navigator.serviceWorker.controller;
+  var swReloaded=false;
+  navigator.serviceWorker.addEventListener('controllerchange',function(){
+    if(hadController&&!swReloaded){swReloaded=true;location.reload();}
+  });
+  navigator.serviceWorker.register('sw.js',{updateViaCache:'none'})
+    .then(function(reg){if(reg&&reg.update)reg.update().catch(function(){});})
+    .catch(function(){});
 }
 syncMenu(); cv.style.visibility='hidden';
 setTimeout(goWelcome,900);
@@ -2871,7 +2995,8 @@ window.__ibug={bug:bug,crumbs:crumbs,settings:S,
   openMenu:openMenu,show:show,startShock:startShock,cornerTap:cornerTap,goWelcome:goWelcome,
   startHoldShock:startHoldShock,endHoldShock:endHoldShock,tickleRub:tickleRub,tickleEnd:tickleEnd,
   tilt:tilt,onOrientation:onOrientation,startTiltCalibration:startTiltCalibration,
-  view:view,standalone:STANDALONE,resize:resize,
+  view:view,standalone:STANDALONE,resize:resize,viewSize:viewSize,
+  get fullGlass(){return view.full},
   get menuTapCount(){return menuTapCount},MENU_TAPS:MENU_TAPS,MENU_TAP_GAP_MS:MENU_TAP_GAP_MS,SWIPE_MIN:SWIPE_MIN,SWIPE_RATIO:SWIPE_RATIO,isSwipe:isSwipe,doSwipe:doSwipe};
 })();
 </script>
