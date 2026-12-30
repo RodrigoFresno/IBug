@@ -503,7 +503,7 @@ var state='splash'; // splash (Default) -> welcome (THANK YOU) -> menu -> main
    dá uma bugada" he reported. */
 var deskOn=false, deskAnim=0, deskDir=1, deskTarget=null;
 var bug={x:160,y:340,angle:0,vx:0,vy:0,mode:'idle',t:0,legPhase:0,legRest:1,antFrame:0,
-         rx:160,ry:340,rangle:0,rleg:0,rant:0,rwiggle:0,rsquash:0,
+         rx:160,ry:340,rangle:0,rleg:0,rant:0,rwiggle:0,rsquash:0,rtx:160,rty:340,
          target:null,wiggle:0,content:0,rest:0.9,speed:0,bank:0,bob:0,sway:Math.random()*6.28,tempo:Math.random()*6.28,stuckT:0,
          squash:0,squashV:0,flinch:0,grabDX:0,grabDY:0,shrunk:false,backT:0,backX:0,backY:0,backSide:1,
          size:S.size,sizeTarget:S.size,growthPulse:0};
@@ -1270,12 +1270,25 @@ function smoothstep(a,b,x){
    v18 bolt is in the backup and comes straight back.
    v20 (his pick): the nº 6 from the examples sheet — every
    layer half again as thick as v19, like the first/original
-   arc — and it must read as REALLY born inside there: the
-   part lights up with a blown-out contact point, little
-   discharge filaments crawl over the component from the
-   contact, sparks spit off it, and the origin is a different
-   part every zap, never the same place twice
-   (pickBoltSource bans the last three). */
+   arc — born inside there, a different part every zap, never
+   the same place twice (pickBoltSource bans the last three).
+   v21 (his correction): NO little ball where the arc leaves
+   the part and NO ball where it hits her — the v20 origin
+   bloom, blown-out contact disc and impact bloom are gone,
+   and so is the round cap that turned the fat halo's ends
+   into half-discs (the column is cut flat at both ends now).
+   The arc is born straight out of the component, at most
+   thin crawl filaments and fine sparks at the contact, and
+   its tip is planted in the CENTRE OF HER BODY (boltTarget:
+   the v20 tip aimed at the sprite pivot, which sits up by
+   her head, so the bolt read as stopping beside/above her
+   instead of hitting her). The shock effect on her is the
+   flicker, the violent shake, fine sparks and little
+   discharge filaments crawling over her shell from the
+   impact point — never a circle. This style is version 1
+   of the v21 examples sheet, the one closest to the
+   original arc column; he picks, we swap if he wants
+   another. */
 function boltRand(seed){
   var x=seed|0;
   return function(){
@@ -1300,20 +1313,46 @@ function boltPath(rnd,x0,y0,x1,y1,jag){
   }
   return pts;
 }
-function strokePath(pts,width,style,alpha){
+function strokePath(pts,width,style,alpha,cap){
   /* v17: no shadowBlur. v16 stroked the bolt 10+ times a frame
      with shadowBlur 5-22, which forces a full software blur
      pass per stroke on iOS — the zap itself travava. The glow
      is now just wider, fainter strokes under the same channel
-     (the layered halo below), same plasma, no blur pass. */
+     (the layered halo below), same plasma, no blur pass.
+     v21: the main column passes cap 'butt' — a round cap on a
+     54-wide halo is a half-disc ball at each end, exactly the
+     bolinha he rejected at the origin and on her. Cut flat,
+     the arc is born out of the part and ends planted in her
+     body. Thin branches/crawls keep the round cap. */
   ctx.globalAlpha=alpha;
   ctx.strokeStyle=style; ctx.lineWidth=width;
-  ctx.lineJoin='round'; ctx.lineCap='round';
+  ctx.lineJoin='round'; ctx.lineCap=cap||'round';
   ctx.beginPath();
   ctx.moveTo(pts[0].x,pts[0].y);
   for(var i=1;i<pts.length;i++)ctx.lineTo(pts[i].x,pts[i].y);
   ctx.stroke();
   ctx.globalAlpha=1;
+}
+/* Where the arc lands: the centre of her BODY, in world units.
+   Measured on the shell art inside the 190x300 container (pivot
+   95,152): the ladybug's red shell centres at (94.3,174.3), the
+   cockroach's body at (92.7,196.7) — both well below the pivot,
+   which is up by her head. Aiming at the pivot (v20) put the
+   tip on her head/neck, so it never read as hitting her. The
+   point rides the exact transform drawBugSprite used this
+   frame (bug.rtx/rty is her translated pivot, jitter and bob
+   included; same rotation, squash and size), so the tip stays
+   planted in her shell while she shakes, turned any way,
+   gigantona included. */
+function boltTarget(){
+  var cx=S.cute?94.3:92.7, cy=S.cute?174.3:196.7;
+  var pulse=1+0.03*bug.growthPulse*Math.sin(bug.growthPulse*Math.PI);
+  var base=0.66*bug.size*pulse;
+  var lx=(cx-95)*base*(1+bug.rsquash*0.16);
+  var ly=(cy-152)*base*(1-bug.rsquash*0.13);
+  var a=bug.rangle+bug.rwiggle+bug.bank*0.04;
+  var ca=Math.cos(a), sa=Math.sin(a);
+  return{x:bug.rtx+lx*ca-ly*sa, y:bug.rty+lx*sa+ly*ca};
 }
 function drawBolt(){
   if(bug.t>BOLT_END)return;
@@ -1323,7 +1362,7 @@ function drawBolt(){
   var rnd=boltRand(boltSeed+bucket*7919);
   var flick=0.72+0.28*rnd();
   if(rnd()<0.14)flick*=0.45; /* occasional dip, like a real arc */
-  var tx=bug.rx, ty=bug.ry-4*Math.min(bug.size,2); /* dead centre on her */
+  var tgt=boltTarget(), tx=tgt.x, ty=tgt.y; /* planted in her body */
   /* v19: born on the circuit part picked for this zap */
   var sx=boltSrc?boltSrc.x:tx, sy=boltSrc?boltSrc.y:0;
   var dist=Math.hypot(tx-sx,ty-sy);
@@ -1336,18 +1375,10 @@ function drawBolt(){
   var fil3=boltPath(rnd,sx,sy,tx,ty,jag*0.8);
   ctx.save();
   ctx.globalCompositeOperation='lighter';
-  /* the part it is born on lights up FIRST, under everything:
-     a wide violet bloom soaking into the component, so the eye
-     reads the discharge starting inside that piece of hardware
-     before following the column to her */
-  var br2=(46+18*rnd())*flick;
-  var bg2=ctx.createRadialGradient(sx,sy,1,sx,sy,br2);
-  bg2.addColorStop(0,'rgba(226,232,255,'+(0.75*env*flick)+')');
-  bg2.addColorStop(0.3,'rgba(168,150,255,'+(0.42*env*flick)+')');
-  bg2.addColorStop(0.65,'rgba(128,96,255,'+(0.2*env*flick)+')');
-  bg2.addColorStop(1,'rgba(120,90,255,0)');
-  ctx.fillStyle=bg2;
-  ctx.beginPath(); ctx.arc(sx,sy,br2,0,Math.PI*2); ctx.fill();
+  /* v21: nothing circular at the origin — no bloom soaking the
+     component, no contact disc. The column itself, cut flat,
+     is born straight out of the part; the thin crawl filaments
+     and fine sparks below are the whole contact effect. */
   /* branches first, under the main channel; they spit sideways
      off the arc, whichever way the arc itself is travelling */
   var nb=3+((rnd()*3)|0);
@@ -1375,45 +1406,43 @@ function drawBolt(){
   }
   /* main column, nº 6 thick like the original: wide halo ->
      fat plasma body -> light layer -> white filaments -> core
-     (every v19 width x1.5, the examples-sheet nº 6 he picked) */
-  strokePath(main,54,'rgba(108,72,255,0.10)',env*flick);
-  strokePath(main,34.5,'rgba(108,72,255,0.20)',env*flick);
-  strokePath(main,20,'rgba(128,102,255,0.42)',env*flick);
-  strokePath(main,11,'rgba(168,186,255,0.66)',env*flick);
-  strokePath(fil3,6,'rgba(176,192,255,0.42)',env*flick);
-  strokePath(fil1,7.5,'rgba(190,205,255,0.55)',env*flick);
-  strokePath(fil2,6,'rgba(190,205,255,0.5)',env*flick);
-  strokePath(fil3,2.6,'rgba(255,255,255,0.85)',env*flick);
-  strokePath(fil1,3.6,'rgba(255,255,255,0.95)',env*flick);
-  strokePath(fil2,2.9,'rgba(255,255,255,0.9)',env*flick);
-  strokePath(main,5.1,'rgba(255,255,255,1)',env*flick);
-  /* contact point: blown-out white where the arc leaves the
-     part, tight and hot, pulsing with the flicker */
-  var sr=(26+12*rnd())*flick;
-  var sg=ctx.createRadialGradient(sx,sy,1,sx,sy,sr);
-  sg.addColorStop(0,'rgba(255,255,255,'+(0.98*env*flick)+')');
-  sg.addColorStop(0.22,'rgba(255,255,255,'+(0.85*env*flick)+')');
-  sg.addColorStop(0.45,'rgba(196,206,255,'+(0.55*env*flick)+')');
-  sg.addColorStop(0.75,'rgba(140,110,255,'+(0.26*env*flick)+')');
-  sg.addColorStop(1,'rgba(120,90,255,0)');
-  ctx.fillStyle=sg;
-  ctx.beginPath(); ctx.arc(sx,sy,sr,0,Math.PI*2); ctx.fill();
-  /* impact: white-violet bloom exactly where it hits her */
-  var ir=(36+16*rnd())*Math.min(1.8,0.7+0.4*bug.size);
-  var ig=ctx.createRadialGradient(tx,ty,1,tx,ty,ir);
-  ig.addColorStop(0,'rgba(255,255,255,'+(0.95*env*flick)+')');
-  ig.addColorStop(0.32,'rgba(196,206,255,'+(0.62*env*flick)+')');
-  ig.addColorStop(0.68,'rgba(140,110,255,'+(0.3*env*flick)+')');
-  ig.addColorStop(1,'rgba(120,90,255,0)');
-  ctx.fillStyle=ig;
-  ctx.beginPath(); ctx.arc(tx,ty,ir,0,Math.PI*2); ctx.fill();
-  /* sparks spitting off her shell, and off the circuit part
-     the arc was born on (more of them there: it is arcing) */
-  ctx.strokeStyle='rgba(226,234,255,0.95)'; ctx.lineWidth=1.7; ctx.lineCap='round';
+     (every v19 width x1.5, the examples-sheet nº 6 he picked).
+     Butt caps throughout: flat where it leaves the part, flat
+     where the tip is planted in her body — no ball at either
+     end (v21). */
+  strokePath(main,54,'rgba(108,72,255,0.10)',env*flick,'butt');
+  strokePath(main,34.5,'rgba(108,72,255,0.20)',env*flick,'butt');
+  strokePath(main,20,'rgba(128,102,255,0.42)',env*flick,'butt');
+  strokePath(main,11,'rgba(168,186,255,0.66)',env*flick,'butt');
+  strokePath(fil3,6,'rgba(176,192,255,0.42)',env*flick,'butt');
+  strokePath(fil1,7.5,'rgba(190,205,255,0.55)',env*flick,'butt');
+  strokePath(fil2,6,'rgba(190,205,255,0.5)',env*flick,'butt');
+  strokePath(fil3,2.6,'rgba(255,255,255,0.85)',env*flick,'butt');
+  strokePath(fil1,3.6,'rgba(255,255,255,0.95)',env*flick,'butt');
+  strokePath(fil2,2.9,'rgba(255,255,255,0.9)',env*flick,'butt');
+  strokePath(main,5.1,'rgba(255,255,255,1)',env*flick,'butt');
+  /* the shock ON her, no ball: little discharge filaments
+     crawl over her shell out of the impact point, same thin
+     language as the contact crawl on the component */
+  var bs=Math.min(2.2,bug.size);
+  var ns2=4+((rnd()*3)|0);
+  for(var c3=0;c3<ns2;c3++){
+    var sa2=rnd()*Math.PI*2, sl=(16+rnd()*24)*bs;
+    var shellCrawl=boltPath(rnd,tx,ty,
+      tx+Math.cos(sa2)*sl,ty+Math.sin(sa2)*sl,6*bs);
+    strokePath(shellCrawl,4.5,'rgba(140,112,255,0.45)',env*flick*0.85);
+    strokePath(shellCrawl,1.9,'rgba(235,242,255,0.95)',env*flick);
+  }
+  /* fine sparks spitting off her shell from the impact point,
+     and off the circuit part the arc was born on (more of them
+     there: it is arcing). They start at the contact itself —
+     a ring of sparks floating around a disc was part of the
+     bolinha read (v21). */
+  ctx.strokeStyle='rgba(226,234,255,0.95)'; ctx.lineWidth=1.5; ctx.lineCap='round';
   for(var sp=0;sp<20;sp++){
     var fromSrc=sp>=9;
     var cx0=fromSrc?sx:tx, cy0=fromSrc?sy:ty;
-    var ang=rnd()*Math.PI*2, r0=fromSrc?3+rnd()*9:8+rnd()*16*Math.min(bug.size,2.4), r1=r0+(fromSrc?10+rnd()*24:7+rnd()*17);
+    var ang=rnd()*Math.PI*2, r0=fromSrc?1+rnd()*5:2+rnd()*7*bs, r1=r0+(fromSrc?9+rnd()*20:7+rnd()*16);
     ctx.globalAlpha=env*flick*(0.5+rnd()*0.5);
     ctx.beginPath();
     ctx.moveTo(cx0+Math.cos(ang)*r0,cy0+Math.sin(ang)*r0);
@@ -1493,30 +1522,12 @@ function drawSmoke(){
   }
   ctx.globalAlpha=1;
 }
-var shockGrad=null,shockGradKey='';
 function drawShockOverlay(){
   if(bug.mode!=='shock'||deskAnim>0)return; /* never over the slide */
-  /* luminous burst under her as the smoke is born. v17: the
-     gradient is built once per zap (she is stationary through
-     the burst) and only its own disc is filled — v16 rebuilt
-     the gradient and filled the WHOLE 1170x2532 canvas with it
-     every frame. Alpha rides on globalAlpha instead. */
-  if(bug.t>SMOKE_BORN-0.1&&bug.t<SMOKE_FULL+0.22){
-    var bp=smoothstep(SMOKE_BORN-0.1,SMOKE_BORN+0.08,bug.t)*
-           (1-smoothstep(SMOKE_FULL,SMOKE_FULL+0.22,bug.t));
-    var gk=Math.round(bug.rx)+'|'+Math.round(bug.ry);
-    if(gk!==shockGradKey){
-      shockGradKey=gk;
-      shockGrad=ctx.createRadialGradient(bug.rx,bug.ry,4,bug.rx,bug.ry,175);
-      shockGrad.addColorStop(0,'rgba(240,246,255,0.8)');
-      shockGrad.addColorStop(0.45,'rgba(205,220,255,0.42)');
-      shockGrad.addColorStop(1,'rgba(190,205,255,0)');
-    }
-    ctx.globalAlpha=bp;
-    ctx.fillStyle=shockGrad;
-    ctx.fillRect(bug.rx-175,bug.ry-175,350,350);
-    ctx.globalAlpha=1;
-  }
+  /* v21: the luminous disc that used to burst under her as the
+     smoke was born is gone too — a big circular glow on her is
+     the bola he rejected, whatever phase it belongs to. The
+     smoke plume itself carries that moment. */
   drawSmoke(); /* smoke over her, bolt over the smoke */
   drawBolt();
 }
@@ -1761,9 +1772,12 @@ function drawBugSprite(){
   var jy=shocking?(Math.random()-0.5)*3.6:(trembling?Math.cos(bug.t*61)*0.7:0);
   var bobY=Math.sin(bug.rleg/49*Math.PI*4)*0.45*Math.min(1,bug.speed/40);
   var eatBob=bug.mode==='eat'?Math.sin(bug.t*24)*2.2:0;
+  /* her pivot as actually drawn this frame (jitter/bob in), so
+     boltTarget can plant the arc tip in her body exactly */
+  bug.rtx=bug.rx+jx+Math.sin(bug.rangle)*(bobY+eatBob);
+  bug.rty=bug.ry+jy-Math.cos(bug.rangle)*(bobY+eatBob);
   ctx.save();
-  ctx.translate(bug.rx+jx+Math.sin(bug.rangle)*(bobY+eatBob),
-                bug.ry+jy-Math.cos(bug.rangle)*(bobY+eatBob));
+  ctx.translate(bug.rtx,bug.rty);
   ctx.rotate(bug.rangle+bug.rwiggle+bug.bank*0.04);
   ctx.scale(base*(1+bug.rsquash*0.16),base*(1-bug.rsquash*0.13));
   ctx.translate(-95,-152);

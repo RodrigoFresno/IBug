@@ -1,4 +1,4 @@
-var CACHE='ibug-v20';
+var CACHE='ibug-v21';
 self.addEventListener('install',function(e){self.skipWaiting()});
 self.addEventListener('activate',function(e){
   e.waitUntil(caches.keys().then(function(ks){
