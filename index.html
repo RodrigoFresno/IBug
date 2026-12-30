@@ -13,10 +13,11 @@
      photo) and she could not walk over the top of the screen.
      Translucent lets the page run under the clock: the photo
      shows complete, edge to edge, and she walks over everything,
-     top and dock included. JS sizes from the real visible
-     standalone viewport (visualViewport), never forcing the raw
-     screen height over a shorter webview, and background photos
-     are fitted whole (never cropped) as a second guarantee. -->
+     top and dock included. JS sizes standalone from the physical
+     screen (v18: iOS reports the viewport a status-bar shorter
+     than the glass it actually gives the page, which left a
+     black band at the bottom), and background photos are fitted
+     whole (never cropped) as a second guarantee. -->
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="iBug">
 <meta name="theme-color" content="#000000">
@@ -50,8 +51,8 @@
      viewport); 100dvh is only the pre-JS fallback. */
   #app{position:fixed;inset:0;width:var(--app-w,100vw);height:var(--app-h,100dvh);background:#000;overflow:hidden;touch-action:none}
   #cv{position:absolute;left:0;top:0;display:block;touch-action:none}
-  /* transparent overlay she walks on over the instructions art;
-     pointer-events none so the tap-to-go-back still lands */
+  /* transparent overlay she walks (and eats) on over the
+     instructions art; pointer-events none so taps land below */
   #bugCv{position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:7}
   /* Entry/exit animation read from the original binary: hitMenu and
      FirstLoad use UIViewAnimationTransitionFlipFromLeft (1) for 1.0s,
@@ -132,7 +133,7 @@
   /* Instructions back button (v15): the ONLY way out of the
      instructions — era glossy black pill with the red ring of
      the instruction circles. Tapping anywhere else on that
-     screen makes her react/flee, it never closes. */
+     screen drops a crumb for her to eat there (v18). */
   #instrBack{position:absolute;left:50%;top:92.6%;transform:translate(-50%,-50%);
     width:46%;height:11.5cqw;border-radius:99px;cursor:pointer;
     border:.55cqw solid #e2001a;color:#fff;
@@ -699,13 +700,23 @@ function onOrientation(beta,gamma){
 }
 var view={w:320,h:480,s:1,dpr:1,cssW:0,cssH:0};
 
-/* Full-screen sizing (Pintows69 recipe, solid black status bar):
-   the honest visible area is visualViewport/innerHeight — in a
-   home-screen launch that is the whole webview below the clock.
-   v12 forced the raw physical screen height over it, which pushed
-   part of the stage off the visible area and left the dead band
-   he rejected. The screen size is only a fallback when the
-   viewport reports nothing usable. */
+/* Full-screen sizing. In a tab and in the Muse preview the
+   honest visible area is visualViewport. Standalone is the
+   exception (v18, his black band at the bottom): with
+   viewport-fit=cover and the TRANSLUCENT status bar the webview
+   really is the whole glass, running under the clock — but iOS
+   still reports innerHeight/visualViewport.height as the screen
+   MINUS the status bar (47pt on his 16e). Sizing from that
+   report left the canvas 47pt short, anchored at the top, with
+   a dead black band under the dock. So standalone sizes from
+   the physical screen itself. (v12 forced the screen height
+   too, but under a SOLID black bar, where the webview truly
+   starts below the clock — that pushed the stage off the
+   bottom. Translucent is what makes the full height true.)
+   The guards keep this to a full-screen phone launch: the
+   reported width must already be the screen width and the
+   missing height no more than a status bar, so a genuinely
+   shorter window (split view, preview) is never stretched. */
 var EMBEDDED=false; try{EMBEDDED=window.self!==window.top;}catch(e){EMBEDDED=true;}
 var STANDALONE=(navigator.standalone===true)||
   (window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);
@@ -717,12 +728,18 @@ function viewSize(){
   if(!(vh>0)&&de)vh=de.clientHeight||0;
   var vv=window.visualViewport;
   if(vv&&vv.width>0&&vv.height>0){
-    /* visualViewport is the real visible box in tab, preview and
-       standalone alike; inner* can lag it during launch/rotation */
+    /* visualViewport is the real visible box in tab and preview;
+       inner* can lag it during launch/rotation */
     vw=vv.width; vh=vv.height;
   }
   var sw=0,sh=0;
   try{sw=window.screen.width||0;sh=window.screen.height||0;}catch(e){}
+  if(STANDALONE&&!EMBEDDED&&sw>0&&sh>0&&vw>0&&vh>0){
+    /* screen dims in the current orientation */
+    var ow=sw,oh=sh;
+    if((vw>=vh)!==(sw>=sh)){ow=sh;oh=sw;}
+    if(Math.abs(vw-ow)<=2&&vh<oh&&oh-vh<=140){vw=ow;vh=oh;}
+  }
   if(!(vw>0))vw=sw>0?Math.min(sw,sh||sw):390;
   if(!(vh>0))vh=sh>0?Math.max(sw,sh):844;
   return{w:Math.round(vw),h:Math.round(vh)};
@@ -766,7 +783,8 @@ window.addEventListener('pageshow',resize);
 resize();
 /* standalone window settles after launch; re-check without churn
    (resize() no-ops when nothing changed) */
-setTimeout(resize,120); setTimeout(resize,500);
+setTimeout(resize,120); setTimeout(resize,500); setTimeout(resize,1500);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)resize()});
 
 function pickTarget(){
   bug.stuckT=0;
@@ -946,7 +964,10 @@ function update(dt){
       if(wasShock){bug.rest=0.05;pickTarget();}
     }
   }else{
-    if(state==='main'&&crumbs.length){
+    /* food works on the instructions screen too (v18, his
+       order): tapping there drops a crumb and she comes and
+       eats it mouth-first, teaching — same rules as the game */
+    if((state==='main'||state==='instructions')&&crumbs.length){
       var c=crumbs[0];
       var m=mouthPos();
       var mouthDist=Math.hypot(c.x-m.x,c.y-m.y);
@@ -1476,6 +1497,18 @@ function getShadow(){
   g.fillStyle=grd; g.fillRect(0,0,210,210);
   shadowSprite=c; return c;
 }
+/* crumbs on whichever canvas ctx points at: the game, or the
+   transparent overlay over the instructions art (v18) */
+function drawCrumbs(){
+  if(!IMG.crumb.naturalWidth)return;
+  var nowMs=performance.now();
+  for(var ci=0;ci<crumbs.length;ci++){
+    var c=crumbs[ci];
+    var pop=c.born?Math.min(1,(nowMs-c.born)/160):1;
+    var ease=1-Math.pow(1-pop,3), w=20*c.scale*(0.4+0.6*ease),h=32*c.scale*(0.4+0.6*ease);
+    ctx.drawImage(IMG.crumb,c.x-w/2,c.y-h/2,w,h);
+  }
+}
 function draw(){
   ctx.setTransform(view.dpr*view.s,0,0,view.dpr*view.s,0,0);
   /* The background picture covers the whole canvas, so the v16
@@ -1505,15 +1538,7 @@ function draw(){
     drawCover(tb.im,offTo,tb.custom);
   }else{ var b=curBg(); drawCover(b.im,0,b.custom); }
 
-  if(IMG.crumb.naturalWidth){
-    var nowMs=performance.now();
-    for(var ci=0;ci<crumbs.length;ci++){
-      var c=crumbs[ci];
-      var pop=c.born?Math.min(1,(nowMs-c.born)/160):1;
-      var ease=1-Math.pow(1-pop,3), w=20*c.scale*(0.4+0.6*ease),h=32*c.scale*(0.4+0.6*ease);
-      ctx.drawImage(IMG.crumb,c.x-w/2,c.y-h/2,w,h);
-    }
-  }
+  drawCrumbs();
 
   /* Bug assembled in the ORIGINAL container coordinates and layer order
      read from the app binary (188x300 BugTop view): BugLeft centre
@@ -1628,7 +1653,7 @@ function drawBugSprite(){
    distance-driven legs), so variable dt is exact here. dt is
    clamped at 50ms so a hitch never teleports her, and positions
    are never rounded. */
-var flipUntil=0, bugCvPrev=null;
+var flipUntil=0, bugCvDirty=null;
 function loop(ts){
   requestAnimationFrame(loop);
   var dt=lastTs?Math.min(0.05,Math.max(0.001,(ts-lastTs)/1000)):1/60;
@@ -1652,18 +1677,23 @@ function loop(ts){
   var flipping=performance.now()<flipUntil;
   if(state==='main'||flipping)draw();
   if(state==='instructions'){
-    /* clear only where she was last frame (her rotated extent
-       is ~132 design units at normal size), not the full
-       1170x2532 overlay canvas */
+    /* clear only where she and the crumbs were last frame (her
+       rotated extent is ~132 design units at normal size), not
+       the full 1170x2532 overlay canvas */
     var sc=view.dpr*view.s, r=(140*bug.size+12)*sc;
     bugCtx.setTransform(1,0,0,1,0,0);
-    if(bugCvPrev)bugCtx.clearRect(bugCvPrev.x-bugCvPrev.r,bugCvPrev.y-bugCvPrev.r,
-                                   bugCvPrev.r*2,bugCvPrev.r*2);
-    else bugCtx.clearRect(0,0,bugCv.width,bugCv.height);
-    bugCvPrev={x:bug.rx*sc,y:bug.ry*sc,r:r};
+    if(bugCvDirty){
+      for(var di=0;di<bugCvDirty.length;di++){
+        var dr=bugCvDirty[di];
+        bugCtx.clearRect(dr.x-dr.r,dr.y-dr.r,dr.r*2,dr.r*2);
+      }
+    }else bugCtx.clearRect(0,0,bugCv.width,bugCv.height);
+    bugCvDirty=[{x:bug.rx*sc,y:bug.ry*sc,r:r}];
+    for(var ci2=0;ci2<crumbs.length;ci2++)
+      bugCvDirty.push({x:crumbs[ci2].x*sc,y:crumbs[ci2].y*sc,r:22*sc});
     bugCtx.setTransform(sc,0,0,sc,0,0);
-    var mainCtx=ctx; ctx=bugCtx; drawBugSprite(); ctx=mainCtx;
-  }else bugCvPrev=null;
+    var mainCtx=ctx; ctx=bugCtx; drawCrumbs(); drawBugSprite(); ctx=mainCtx;
+  }else bugCvDirty=null;
 }
 requestAnimationFrame(loop);
 
@@ -1699,9 +1729,11 @@ function show(id,flip){
     if(bug.mode==='grab'){bug.mode='idle';bug.t=0;bug.wiggle=0;bug.rest=0.3;}
   }
   if(state==='instructions'){
-    /* she comes in walking over the instructions, calm: no food,
-       shock or reaction carried in, fresh wander target */
+    /* she comes in walking over the instructions, calm: no shock
+       or reaction carried in, fresh wander target, and no stale
+       crumbs — the food here is the food he drops here (v18) */
     if(bug.mode!=='idle'&&bug.mode!=='relax'){bug.mode='idle';bug.t=0;bug.wiggle=0;}
+    crumbs.length=0; eatCrumb=null;
     bug.target=null; bug.rest=Math.min(bug.rest,0.15); bug.stuckT=0;
   }
 }
@@ -1743,24 +1775,29 @@ $('menuOk').addEventListener('click',function(){
 });
 $('menuInstr').addEventListener('click',function(){show('instructions','inL')});
 /* ONLY the VOLTAR button leaves the instructions (v15). A tap
-   anywhere else on that screen — on her included — just makes
-   her react and flee the finger; it never closes. */
-$('instrBack').addEventListener('click',function(){show('menu','inR')});
+   anywhere else on that screen drops a crumb for her to eat
+   right there, teaching (v18, his order — v15/v17 only made
+   her flee the finger and no food ever appeared). Same rules
+   as the game: 19-crumb cap, corners and edges included, even
+   gigantona covering the screen; she comes mouth-first. */
+$('instrBack').addEventListener('click',function(){
+  crumbs.length=0; eatCrumb=null;
+  if(bug.mode==='eat'){bug.mode='idle';bug.t=0;bug.wiggle=0;}
+  show('menu','inR');
+});
 $('instructions').addEventListener('pointerdown',function(e){
   if(state!=='instructions')return;
   if(e.target===$('instrBack'))return;
   initAudio();
   var p=toDesign(e);
-  var dx=bug.x-p.x,dy=bug.y-p.y,d=Math.hypot(dx,dy)||1;
-  if(d<64+30*Math.min(bug.size-1,2)){
-    startReaction('tickle'); play('tickle');
-    bug.vx=dx/d*150*sizeSpeed(); bug.vy=dy/d*150*sizeSpeed();
-    bug.angle=Math.atan2(dx,-dy);
-  }else{
-    bug.flinch=1; bug.squashV-=1.2;
-    bug.target={x:Math.max(marginX(),Math.min(320-marginX(),bug.x+dx/d*130)),
-                y:Math.max(marginY(),Math.min(view.h-marginY(),bug.y+dy/d*150))};
-    bug.rest=0;
+  var nowMs=performance.now();
+  if(crumbs.length<19&&nowMs-(app._lastCrumb||0)>220){
+    app._lastCrumb=nowMs;
+    bug.target=null; /* food takes ownership cleanly */
+    if(bug.mode==='tickle'||bug.mode==='relax'){bug.mode='idle';bug.t=0;bug.wiggle=0;}
+    crumbs.push({x:Math.max(12,Math.min(308,p.x)),
+                 y:Math.max(16,Math.min(view.h-16,p.y)),scale:1,born:performance.now()});
+    play('feed');
   }
 });
 $('resetBtn').addEventListener('click',function(){
