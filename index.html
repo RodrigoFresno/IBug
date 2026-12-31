@@ -25,6 +25,7 @@
      kept reporting even with content behind the bar. -->
 <meta name="theme-color" content="#1c1611">
 <title>iBug</title>
+<meta name="ibug-version" content="v27">
 <!-- ONE home-screen icon only, under a NEW file name (v13): the
      original icon in HD (ladybug on green, grey frame) from the
      approved 512 master, exact 180x180 iPhone size, solid
@@ -843,35 +844,83 @@ function cancelShock(){
   shockHold=false; smokeFill=0; smokeParts.length=0;
   stopShockSound();
 }
-/* ---------- tilt pipeline (anti-trepidação) ----------
-   The jitter he filmed on the real 16e came from here: raw sensor
-   values drove her directly, the dead zone was only ~5 degrees and
-   the fixed centre (beta=45) meant that holding the phone straight
-   up facing him read as a constant full push downwards — she stayed
-   pinned to the bottom edge trembling, and every hand tremor or
-   dead-zone crossing flipped her between tilt-push and autonomous
-   wander frame by frame. Now:
-   - "straight" is calibrated from how he actually holds the phone
-     when he taps OK into the game (0.7s average), and the neutral
-     pose slowly follows posture drift while she is inside the dead
-     zone (tau 6s), freezing the moment a clear tilt begins;
-   - sensor values pass a low-pass filter (tau 0.22s) and the drive
-     vector a second one (tau 0.28s), so +-2-3 degree hand jitter at
-     60Hz becomes a fraction of a degree;
-   - generous dead zone around straight: 8 degrees sideways,
-     10 degrees forward/back, then a smooth ramp over the next
-     18 degrees to full drive toward that side/corner;
-   - hysteresis: tilt takes ownership only above drive 0.10 and
-     hands back below 0.045, with a short rest before the autonomous
-     wander resumes, so the two never fight in the same frame. */
-var TILT_TAU=0.22, TILT_DRIVE_TAU=0.28, TILT_DEAD_X=8, TILT_DEAD_Y=10,
-    TILT_RAMP=18, TILT_ENGAGE=0.10, TILT_RELEASE=0.045, TILT_MAX_SPEED=160;
-var tilt={at:0,fBeta:null,fGamma:null,neutralBeta:55,neutralGamma:0,
-          driveX:0,driveY:0,owns:false,
-          calibPending:false,calibStart:0,calibN:0,calibBeta:0,calibGamma:0};
+/* ---------- tilt pipeline v27 (gravidade, nao beta/gamma crus) ----------
+   v25 drove her from raw beta/gamma degrees and v26 only flipped
+   both signs; on his 16e it STILL went the wrong way. Looking
+   properly at the iOS sensor convention, raw degrees are the
+   trap, for three reasons:
+   (1) Euler coupling near upright. Portrait in the hand is
+       beta ~55-90. Up there gamma is no longer "side tilt":
+       rolling the top of the phone to the right drives gamma
+       toward +90 (saturating) AND drops beta by the roll angle,
+       so a pure sideways lean also read as a big front/back
+       push. Averaging/clamping those degrees for calibration
+       (neutralGamma clamped to +-45) could leave a constant
+       full-strength push the opposite way once he straightened.
+   (2) The posture-drift neutral (tau 6s inside the dead zone)
+       chased a slow lean, so coming back to straight read as
+       leaning the OTHER way -- "pendo pra um lado, ela vai pro
+       outro". The drift is gone: straight is fixed at the OK
+       calibration until the next OK.
+   (3) Sign guessing. The drive now comes from the gravity
+       vector itself, whose iOS signs are physical, not a
+       convention to flip: accelerationIncludingGravity at rest
+       is the DOWN vector in device axes (x right, y toward the
+       top, z out of the glass): flat face-up (0,0,-9.8),
+       upright portrait (0,-9.8,0), right edge dipping makes
+       x positive, top dipping away makes y less negative.
+       Screen axes are x right / y down, so the downhill push
+       relative to the calibrated straight pose is
+           devX =  (gx - neutralGx) * scale
+           devY =  pitch(g) - pitch(neutral)   (radians)
+       Lean right (tray or top rolling right): gx grows, she
+       walks right. Lean left: left. Top away/forward: the
+       gravity projection on the glass shrinks, devY negative,
+       she walks up. Top toward him: down. No sign flipped.
+   Source: accelerationIncludingGravity first (the original
+   iBug read the accelerometer); DeviceOrientation beta/gamma
+   only as fallback, converted to the same gravity vector
+   g=(sin(gamma)cos(beta), -sin(beta), -cos(beta)cos(gamma))
+   BEFORE any maths, so the gamma saturation above cancels
+   out (sin90 * cos70 = the true 0.34 of a 20-degree roll).
+   Platforms that report aIG with the opposite sign (Android
+   Chrome) are caught by dotting it against the orientation
+   gravity and flipping if they disagree.
+   scale=1/cos(neutralBeta), capped at 2: at a reading grip
+   (beta~55) a tray/pitch degree moves the gravity projection
+   by cos(beta), so this restores the old angular feel and
+   dead zones (8deg sideways, 10deg front/back, 18deg ramp,
+   now in sine units) while a roll, which moves gx at full
+   rate, simply saturates sooner. Calibration averages unit
+   gravity vectors (no wrap, no clamp), skipping the first
+   300ms after the OK tap so the tap jolt/flip cannot
+   contaminate "straight". Filters and hysteresis are the
+   approved anti-jitter ones, unchanged: sensor
+   low-pass tau 0.22s, drive low-pass tau 0.28s, ownership
+   above 0.10, hand-back below 0.045.
+   Hidden diagnostic: open with ?debug to see the raw
+   beta/gamma/alpha, raw accelerationIncludingGravity, the
+   filtered gravity, neutral, dev and drive, plus the build
+   version -- so a stale cache can never again masquerade as
+   a sensor bug. Without the parameter nothing is drawn. */
+var IBUG_VERSION='v27';
+var TILT_TAU=0.22, TILT_DRIVE_TAU=0.28,
+    TILT_DEAD_X=0.139, TILT_DEAD_Y=0.174, TILT_RAMP=0.309,
+    TILT_ENGAGE=0.10, TILT_RELEASE=0.045, TILT_MAX_SPEED=160;
+var tilt={at:0,motionAt:0,src:'',
+          fBeta:null,fGamma:null,fAlpha:null,
+          rawBeta:null,rawGamma:null,rawAlpha:null,rawAcc:null,
+          gx:0,gy:-0.819,gz:-0.574,
+          neutralGx:0,neutralGy:-0.819,neutralGz:-0.574,
+          neutralBeta:55,neutralGamma:0,scale:1.74,
+          devX:0,devY:0,driveX:0,driveY:0,owns:false,
+          calibPending:false,calibStart:0,calibN:0,
+          calibGx:0,calibGy:0,calibGz:0,calibBeta:0,calibGamma:0};
 function startTiltCalibration(){
-  tilt.calibPending=true; tilt.calibStart=0; tilt.calibN=0;
+  tilt.calibPending=true; tilt.calibStart=performance.now(); tilt.calibN=0;
+  tilt.calibGx=0; tilt.calibGy=0; tilt.calibGz=0;
   tilt.calibBeta=0; tilt.calibGamma=0;
+  tilt.devX=0; tilt.devY=0;
   tilt.driveX=0; tilt.driveY=0; tilt.owns=false;
 }
 function tiltAxis(dev,dead){
@@ -881,29 +930,112 @@ function tiltAxis(dev,dead){
   f=f*f*(3-2*f);
   return dev<0?-f:f;
 }
-function onOrientation(beta,gamma){
-  if(beta===null||gamma===null||beta===undefined||gamma===undefined)return;
-  var now=performance.now();
-  if(tilt.fBeta===null||now-tilt.at>600){
-    tilt.fBeta=beta; tilt.fGamma=gamma; /* first sample / long gap: snap */
+function gravityFromOrientation(beta,gamma){
+  var b=beta*Math.PI/180, g=gamma*Math.PI/180;
+  return{x:Math.sin(g)*Math.cos(b),y:-Math.sin(b),z:-Math.cos(b)*Math.cos(g)};
+}
+function finishTiltCalibration(now){
+  var n=Math.max(1,tilt.calibN);
+  var ax=tilt.calibGx/n, ay=tilt.calibGy/n, az=tilt.calibGz/n;
+  var m=Math.hypot(ax,ay,az)||1;
+  tilt.neutralGx=ax/m; tilt.neutralGy=ay/m; tilt.neutralGz=az/m;
+  tilt.neutralBeta=Math.asin(Math.max(-1,Math.min(1,-tilt.neutralGy)))*180/Math.PI;
+  var cosB=Math.cos(tilt.neutralBeta*Math.PI/180);
+  tilt.neutralGamma=cosB>0.2
+    ?Math.asin(Math.max(-1,Math.min(1,tilt.neutralGx/cosB)))*180/Math.PI:0;
+  tilt.scale=1/Math.max(0.5,Math.min(1,cosB));
+  tilt.calibPending=false;
+  tilt.devX=0; tilt.devY=0; tilt.driveX=0; tilt.driveY=0; tilt.owns=false;
+}
+function setGravity(gx,gy,gz,src,now){
+  var m=Math.hypot(gx,gy,gz);
+  if(!(m>0.2))return;
+  gx/=m; gy/=m; gz/=m;
+  if(!tilt.at||now-tilt.at>600){
+    tilt.gx=gx; tilt.gy=gy; tilt.gz=gz; /* first sample / gap: snap */
   }else{
     var dtS=Math.max(0.001,Math.min(0.25,(now-tilt.at)/1000));
-    var alpha=1-Math.exp(-dtS/TILT_TAU);
-    tilt.fBeta+=(beta-tilt.fBeta)*alpha;
-    tilt.fGamma+=(gamma-tilt.fGamma)*alpha;
+    var a=1-Math.exp(-dtS/TILT_TAU);
+    tilt.gx+=(gx-tilt.gx)*a; tilt.gy+=(gy-tilt.gy)*a; tilt.gz+=(gz-tilt.gz)*a;
+    var fm=Math.hypot(tilt.gx,tilt.gy,tilt.gz)||1;
+    tilt.gx/=fm; tilt.gy/=fm; tilt.gz/=fm;
   }
-  tilt.at=now;
+  tilt.at=now; tilt.src=src;
   if(tilt.calibPending&&state==='main'){
-    if(!tilt.calibStart)tilt.calibStart=now;
-    tilt.calibBeta+=beta; tilt.calibGamma+=gamma; tilt.calibN++;
-    if(now-tilt.calibStart>=700&&tilt.calibN>=5){
-      tilt.neutralBeta=Math.max(-10,Math.min(100,tilt.calibBeta/tilt.calibN));
-      tilt.neutralGamma=Math.max(-45,Math.min(45,tilt.calibGamma/tilt.calibN));
-      tilt.calibPending=false;
-      tilt.fBeta=beta; tilt.fGamma=gamma;
-      tilt.driveX=0; tilt.driveY=0; tilt.owns=false;
-    }
+    var el=now-tilt.calibStart;
+    if(el<300)return; /* OK tap jolt / flip: never part of "straight" */
+    tilt.calibGx+=gx; tilt.calibGy+=gy; tilt.calibGz+=gz; tilt.calibN++;
+    if(tilt.rawBeta!==null){tilt.calibBeta+=tilt.rawBeta;tilt.calibGamma+=tilt.rawGamma;}
+    if((el>=1000&&tilt.calibN>=8)||(el>=4000&&tilt.calibN>=3))
+      finishTiltCalibration(now);
   }
+}
+function onOrientation(beta,gamma,alpha){
+  if(beta===null||gamma===null||beta===undefined||gamma===undefined)return;
+  tilt.rawBeta=beta; tilt.rawGamma=gamma;
+  tilt.rawAlpha=(alpha===undefined?null:alpha);
+  tilt.fBeta=beta; tilt.fGamma=gamma; tilt.fAlpha=tilt.rawAlpha;
+  var now=performance.now();
+  /* accelerationIncludingGravity is the primary source; the
+     orientation gravity only drives while no motion sample
+     has arrived recently (permission granted for one only) */
+  if(now-tilt.motionAt<800)return;
+  var g=gravityFromOrientation(beta,gamma);
+  setGravity(g.x,g.y,g.z,'orientation',now);
+}
+function onMotionGravity(ax,ay,az){
+  if(ax===null||ay===null||az===null||
+     ax===undefined||ay===undefined||az===undefined)return;
+  tilt.rawAcc={x:ax,y:ay,z:az};
+  var m=Math.hypot(ax,ay,az);
+  /* only near-1g samples are gravity; a shake is linear
+     acceleration and must not steer her (shake has its own
+     handler). iOS reports m/s^2, down vector (see above). */
+  if(m<6||m>14)return;
+  var gx=ax/m, gy=ay/m, gz=az/m;
+  if(tilt.rawBeta!==null){
+    var o=gravityFromOrientation(tilt.rawBeta,tilt.rawGamma);
+    if(gx*o.x+gy*o.y+gz*o.z<0){gx=-gx;gy=-gy;gz=-gz;}
+  }
+  var now=performance.now();
+  tilt.motionAt=now;
+  setGravity(gx,gy,gz,'motion',now);
+}
+/* One physics step of tilt drive; returns drive magnitude.
+   No posture drift: neutral only changes at the OK
+   calibration, so returning to straight always reads zero,
+   never the opposite lean. */
+function tiltDriveStep(dt){
+  if(state!=='main')tilt.owns=false;
+  var fresh=state==='main'&&tilt.at&&(performance.now()-tilt.at)<1200;
+  var tVecX=0,tVecY=0;
+  if(fresh&&!tilt.calibPending){
+    tilt.devX=(tilt.gx-tilt.neutralGx)*tilt.scale;
+    /* pitch from the gravity projection length, in radians:
+       asin(|g_xy|) is the top axis' elevation angle, so top
+       away/toward responds symmetrically (raw gy saturates
+       near upright: beta 55->75 moved it only 0.15) and a
+       pure sideways roll, which conserves |g_xy|, adds no
+       spurious up/down push at all. */
+    var pp=Math.hypot(tilt.gx,tilt.gy); if(tilt.gy>0)pp=-pp;
+    var np=Math.hypot(tilt.neutralGx,tilt.neutralGy);
+    if(tilt.neutralGy>0)np=-np;
+    tilt.devY=Math.asin(Math.max(-1,Math.min(1,pp)))-
+              Math.asin(Math.max(-1,Math.min(1,np)));
+    tVecX=tiltAxis(tilt.devX,TILT_DEAD_X);
+    tVecY=tiltAxis(tilt.devY,TILT_DEAD_Y);
+  }else{tilt.devX=0;tilt.devY=0;}
+  var dk=1-Math.exp(-dt/TILT_DRIVE_TAU);
+  tilt.driveX+=(tVecX-tilt.driveX)*dk;
+  tilt.driveY+=(tVecY-tilt.driveY)*dk;
+  var driveMag=Math.hypot(tilt.driveX,tilt.driveY);
+  if(state==='main'&&!tilt.owns&&driveMag>TILT_ENGAGE){
+    tilt.owns=true;bug.target=null;
+  }else if(tilt.owns&&driveMag<TILT_RELEASE){
+    tilt.owns=false;bug.target=null;
+    if(bug.mode==='idle')bug.rest=0.6;
+  }
+  return driveMag;
 }
 var view={w:320,h:480,s:1,dpr:1,cssW:0,cssH:0,visH:0,full:false,offsetTop:0};
 
@@ -1148,39 +1280,7 @@ function update(dt){
      autonomous wander. The drive vector is smoothed here at physics
      rate; ownership changes only through the hysteresis band. */
   if(state!=='main')tilt.owns=false; /* no tilt-pinning on instructions */
-  var tiltFresh=state==='main'&&tilt.fBeta!==null&&(performance.now()-tilt.at)<1200;
-  var tVecX=0,tVecY=0;
-  if(tiltFresh&&!tilt.calibPending){
-    var devB=tilt.fBeta-tilt.neutralBeta, devG=tilt.fGamma-tilt.neutralGamma;
-    if(state==='main'&&!tilt.owns&&
-       Math.abs(devB)<=TILT_DEAD_Y&&Math.abs(devG)<=TILT_DEAD_X){
-      /* posture drift inside the dead zone: neutral follows slowly,
-         so a gradual change of grip never starts pushing her */
-      var rc=1-Math.exp(-dt/6);
-      tilt.neutralBeta+=devB*rc; tilt.neutralGamma+=devG*rc;
-      devB=tilt.fBeta-tilt.neutralBeta; devG=tilt.fGamma-tilt.neutralGamma;
-    }
-    /* v26 (his test on the 16e, barata; same pipeline drives the
-       joaninha — cute only swaps the shell): leaning the phone
-       one way sent her the OPPOSITE way, both sideways and
-       front/back. The drive is therefore inverted on both axes
-       from the raw beta/gamma deviation: lean right, she walks
-       right; lean left, left; lean forward, forward (up the
-       screen); lean back, back (down). Calibration, dead zone,
-       ramp and smoothing are untouched — only the sign. */
-    tVecX=-tiltAxis(devG,TILT_DEAD_X);
-    tVecY=-tiltAxis(devB,TILT_DEAD_Y);
-  }
-  var dk=1-Math.exp(-dt/TILT_DRIVE_TAU);
-  tilt.driveX+=(tVecX-tilt.driveX)*dk;
-  tilt.driveY+=(tVecY-tilt.driveY)*dk;
-  var driveMag=Math.hypot(tilt.driveX,tilt.driveY);
-  if(!tilt.owns&&driveMag>TILT_ENGAGE){tilt.owns=true;bug.target=null;}
-  else if(tilt.owns&&driveMag<TILT_RELEASE){
-    tilt.owns=false; bug.target=null;
-    if(bug.mode==='idle')bug.rest=0.6;
-  }
-
+  var driveMag=tiltDriveStep(dt);
   if(bug.mode==='grab'){
     /* held by press-and-hold (his order): she follows the finger
        anywhere on the phone, legs paddling desperately and
@@ -2928,12 +3028,13 @@ document.addEventListener('visibilitychange',function(){
 
 /* ---------- tilt + shake ---------- */
 window.addEventListener('deviceorientation',function(e){
-  onOrientation(e.beta,e.gamma);
+  onOrientation(e.beta,e.gamma,e.alpha);
 });
 var lastAcc=null,shakeHits=[],shakeCool=0;
 window.addEventListener('devicemotion',function(e){
   var a=e.accelerationIncludingGravity;
   if(!a||a.x===null)return;
+  onMotionGravity(a.x,a.y,a.z); /* tilt drive (v27 gravity) */
   if(lastAcc){
     var jerk=Math.hypot(a.x-lastAcc.x,a.y-lastAcc.y,a.z-lastAcc.z);
     var now=performance.now();
@@ -2956,18 +3057,19 @@ window.addEventListener('devicemotion',function(e){
   lastAcc={x:a.x,y:a.y,z:a.z};
 });
 
-/* GitHub Pages package only. v25 cache-proofing: the old
+/* GitHub Pages package only. v25 cache-proofing, v27: the old
    cache-first worker served the PREVIOUS version on the first
    entry after every publish — which is how a fixed black band
    "came back" on his phone. Now: sw.js is fetched bypassing
    the HTTP cache (updateViaCache:'none'), an update check runs
-   on every entry, sw.js v25 answers navigations network-first
+   on every entry, sw.js (v27) answers navigations network-first
    (revalidating, cache only as offline fallback) and, when a
    new worker replaces an old one, reloads its pages itself —
    so an old home-screen shortcut can never keep showing a
    stale build. This listener is the same guard from the page
    side for every future update: if control passes to a new
    worker mid-entry, reload once into the fresh build. */
+var swReg=null;
 if(location.hostname.indexOf('github.io')>-1&&'serviceWorker' in navigator){
   var hadController=!!navigator.serviceWorker.controller;
   var swReloaded=false;
@@ -2975,8 +3077,49 @@ if(location.hostname.indexOf('github.io')>-1&&'serviceWorker' in navigator){
     if(hadController&&!swReloaded){swReloaded=true;location.reload();}
   });
   navigator.serviceWorker.register('sw.js',{updateViaCache:'none'})
-    .then(function(reg){if(reg&&reg.update)reg.update().catch(function(){});})
+    .then(function(reg){swReg=reg;if(reg&&reg.update)reg.update().catch(function(){});})
     .catch(function(){});
+}
+/* v27: a page restored from the back/forward cache is the OLD
+   build frozen in memory -- tapping the published link again
+   can resurrect it without any network or SW check, which is
+   indistinguishable from "the fix did not work". Reload once
+   into the fresh build; a normal entry also re-checks the SW. */
+window.addEventListener('pageshow',function(e){
+  if(e.persisted&&!EMBEDDED){location.reload();return;}
+  if(swReg&&swReg.update)swReg.update().catch(function(){});
+});
+
+/* Hidden sensor diagnostic, only with ?debug in the address
+   (v27): raw beta/gamma/alpha, raw accelerationIncludingGravity,
+   filtered gravity vs calibrated neutral, dev/drive and the
+   build version, so direction and cache can be checked on the
+   phone itself. Without the parameter none of this exists. */
+if(/[?&]debug\b/.test(location.search)){
+  var dbg=document.createElement('div');
+  dbg.style.cssText='position:fixed;left:8px;top:calc(8px + env(safe-area-inset-top,0px));'+
+    'z-index:9998;pointer-events:none;background:rgba(0,0,0,.78);color:#8dff6a;'+
+    'font:11px/1.45 Menlo,Consolas,monospace;padding:8px 10px;border-radius:8px;'+
+    'white-space:pre;max-width:92vw';
+  document.body.appendChild(dbg);
+  var fmt=function(v,d){return v===null||v===undefined?'--':Number(v).toFixed(d===undefined?2:d)};
+  setInterval(function(){
+    var a=tilt.rawAcc;
+    dbg.textContent=
+      'iBug '+IBUG_VERSION+'  state='+state+'  src='+(tilt.src||'--')+'\n'+
+      'beta='+fmt(tilt.rawBeta,1)+' gamma='+fmt(tilt.rawGamma,1)+
+      ' alpha='+fmt(tilt.rawAlpha,1)+'\n'+
+      'acc x='+fmt(a&&a.x)+' y='+fmt(a&&a.y)+' z='+fmt(a&&a.z)+'\n'+
+      'g   x='+fmt(tilt.gx,3)+' y='+fmt(tilt.gy,3)+' z='+fmt(tilt.gz,3)+'\n'+
+      'neu x='+fmt(tilt.neutralGx,3)+' y='+fmt(tilt.neutralGy,3)+
+      ' z='+fmt(tilt.neutralGz,3)+' beta='+fmt(tilt.neutralBeta,0)+
+      ' scale='+fmt(tilt.scale)+'\n'+
+      'dev x='+fmt(tilt.devX,3)+' y='+fmt(tilt.devY,3)+
+      '  drive x='+fmt(tilt.driveX)+' y='+fmt(tilt.driveY)+
+      ' owns='+tilt.owns+' calib='+tilt.calibPending+'\n'+
+      'bug x='+fmt(bug.x,0)+' y='+fmt(bug.y,0)+
+      ' vx='+fmt(bug.vx,0)+' vy='+fmt(bug.vy,0)+' mode='+bug.mode;
+  },120);
 }
 syncMenu(); cv.style.visibility='hidden';
 setTimeout(goWelcome,900);
@@ -3002,7 +3145,9 @@ window.__ibug={bug:bug,crumbs:crumbs,settings:S,
   set smokeStyle(n){if(SMOKE_STYLES[n]){SMOKE_STYLE=n;resetSmokeKinds();}},
   openMenu:openMenu,show:show,startShock:startShock,cornerTap:cornerTap,goWelcome:goWelcome,
   startHoldShock:startHoldShock,endHoldShock:endHoldShock,tickleRub:tickleRub,tickleEnd:tickleEnd,
-  tilt:tilt,onOrientation:onOrientation,startTiltCalibration:startTiltCalibration,
+  version:IBUG_VERSION,
+  tilt:tilt,onOrientation:onOrientation,onMotionGravity:onMotionGravity,
+  tiltDriveStep:tiltDriveStep,startTiltCalibration:startTiltCalibration,
   view:view,standalone:STANDALONE,resize:resize,viewSize:viewSize,
   get fullGlass(){return view.full},
   get menuTapCount(){return menuTapCount},MENU_TAPS:MENU_TAPS,MENU_TAP_GAP_MS:MENU_TAP_GAP_MS,SWIPE_MIN:SWIPE_MIN,SWIPE_RATIO:SWIPE_RATIO,isSwipe:isSwipe,doSwipe:doSwipe};

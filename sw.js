@@ -1,4 +1,4 @@
-/* iBug service worker v26.
+/* iBug service worker v27.
    The old worker was cache-first for everything, so the first
    entry after every publish still ran the PREVIOUS version
    (stale-while-revalidate only fixed the entry after that) —
@@ -9,7 +9,7 @@
    this worker replaces an older one it reloads its pages once
    so an old home-screen shortcut can never keep showing a
    stale build. */
-var CACHE='ibug-v26';
+var CACHE='ibug-v27';
 self.addEventListener('install',function(e){self.skipWaiting()});
 self.addEventListener('activate',function(e){
   e.waitUntil(caches.keys().then(function(ks){
