@@ -1160,8 +1160,16 @@ function update(dt){
       tilt.neutralBeta+=devB*rc; tilt.neutralGamma+=devG*rc;
       devB=tilt.fBeta-tilt.neutralBeta; devG=tilt.fGamma-tilt.neutralGamma;
     }
-    tVecX=tiltAxis(devG,TILT_DEAD_X);
-    tVecY=tiltAxis(devB,TILT_DEAD_Y);
+    /* v26 (his test on the 16e, barata; same pipeline drives the
+       joaninha — cute only swaps the shell): leaning the phone
+       one way sent her the OPPOSITE way, both sideways and
+       front/back. The drive is therefore inverted on both axes
+       from the raw beta/gamma deviation: lean right, she walks
+       right; lean left, left; lean forward, forward (up the
+       screen); lean back, back (down). Calibration, dead zone,
+       ramp and smoothing are untouched — only the sign. */
+    tVecX=-tiltAxis(devG,TILT_DEAD_X);
+    tVecY=-tiltAxis(devB,TILT_DEAD_Y);
   }
   var dk=1-Math.exp(-dt/TILT_DRIVE_TAU);
   tilt.driveX+=(tVecX-tilt.driveX)*dk;
