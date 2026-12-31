@@ -25,7 +25,7 @@
      kept reporting even with content behind the bar. -->
 <meta name="theme-color" content="#1c1611">
 <title>iBug</title>
-<meta name="ibug-version" content="v27">
+<meta name="ibug-version" content="v28">
 <!-- ONE home-screen icon only, under a NEW file name (v13): the
      original icon in HD (ladybug on green, grey frame) from the
      approved 512 master, exact 180x180 iPhone size, solid
@@ -844,95 +844,187 @@ function cancelShock(){
   shockHold=false; smokeFill=0; smokeParts.length=0;
   stopShockSound();
 }
-/* ---------- tilt pipeline v27 (gravidade, nao beta/gamma crus) ----------
-   v25 drove her from raw beta/gamma degrees and v26 only flipped
-   both signs; on his 16e it STILL went the wrong way. Looking
-   properly at the iOS sensor convention, raw degrees are the
-   trap, for three reasons:
-   (1) Euler coupling near upright. Portrait in the hand is
-       beta ~55-90. Up there gamma is no longer "side tilt":
-       rolling the top of the phone to the right drives gamma
-       toward +90 (saturating) AND drops beta by the roll angle,
-       so a pure sideways lean also read as a big front/back
-       push. Averaging/clamping those degrees for calibration
-       (neutralGamma clamped to +-45) could leave a constant
-       full-strength push the opposite way once he straightened.
-   (2) The posture-drift neutral (tau 6s inside the dead zone)
-       chased a slow lean, so coming back to straight read as
-       leaning the OTHER way -- "pendo pra um lado, ela vai pro
-       outro". The drift is gone: straight is fixed at the OK
-       calibration until the next OK.
-   (3) Sign guessing. The drive now comes from the gravity
-       vector itself, whose iOS signs are physical, not a
-       convention to flip: accelerationIncludingGravity at rest
-       is the DOWN vector in device axes (x right, y toward the
-       top, z out of the glass): flat face-up (0,0,-9.8),
-       upright portrait (0,-9.8,0), right edge dipping makes
-       x positive, top dipping away makes y less negative.
-       Screen axes are x right / y down, so the downhill push
-       relative to the calibrated straight pose is
-           devX =  (gx - neutralGx) * scale
-           devY =  pitch(g) - pitch(neutral)   (radians)
-       Lean right (tray or top rolling right): gx grows, she
-       walks right. Lean left: left. Top away/forward: the
-       gravity projection on the glass shrinks, devY negative,
-       she walks up. Top toward him: down. No sign flipped.
+/* ---------- tilt pipeline v28 (vetor de verdade, diagonal direta) ----------
+   v27 finally read gravity itself (accelerationIncludingGravity,
+   the DOWN vector in device axes: x right, y toward the top,
+   z out of the glass; flat face-up (0,0,-9.8), upright portrait
+   (0,-9.8,0)) instead of raw beta/gamma degrees, whose Euler
+   coupling near upright sent her the wrong way, and calibration
+   fixed "straight" at the OK tap with no posture drift. The
+   cardinal directions were right. His v27 verdict: leaning the
+   top of the phone to the right and down she did NOT go straight
+   there (bottom-right), and turning the phone around she did
+   not follow -- "meio nada a ver". Simulating the v27 maths
+   from a beta-55 reading grip found why, all of it downstream
+   of the sensor:
+   (1) devY came from the LENGTH of the gravity projection,
+       asin(|g_xy|). Turning the phone in its own plane (top
+       rolling right, "revirar") conserves that length, so devY
+       never moved: top-right-down drove her purely RIGHT, never
+       diagonally down-right. Worse, the sign flip when gy
+       crossed zero past sideways made devY jump by ~110 degrees
+       in one sample (east one instant, north-east the next),
+       and pitching past vertical folded asin(sin) back, so
+       flipping the top toward him died in the dead zone, then
+       reversed. No continuous following was possible.
+   (2) Each axis had its own dead zone (8deg / 10deg), ramp and
+       saturation. A small diagonal (10deg + 10deg) died in both
+       dead zones and never took ownership (the wander kept her);
+       an unequal diagonal snapped to the nearer cardinal
+       (20+10 read as pure right, 10+20 as pure down); turning
+       the tilt direction around stuck at the cardinals and
+       jumped between them.
+   (3) Four lags in cascade -- sensor tau 0.22s, drive tau
+       0.28s, velocity tau ~0.36s, heading capped at 3.2 rad/s
+       behind the velocity -- trailed a rotating tilt by most
+       of a right angle and shrank its magnitude until the
+       ownership hysteresis (engage 0.10 / release 0.045 on the
+       shrunken drive) handed her back to the wander mid-turn.
+   v28 keeps the gravity source, the OK calibration and the
+   approved cardinal directions, and fixes the vector. Two
+   gestures have to work at once and gravity alone cannot tell
+   them apart (the same gravity vector can come from either):
+   inclining the phone like a tray (right edge down, top
+   toward him, diagonal direita+baixo) and turning it in its
+   own plane ("ponta de cima pra direita pra baixo", revirar).
+   So the relative rotation from the calibrated pose, taken
+   from the full orientation (alpha/beta/gamma as a
+   quaternion), is split swing-twist:
+   - swing (rotation about a screen-plane axis) is the tray
+     incline: its rotation vector maps straight to screen
+     axes, right = right, top toward him = down, diagonal =
+     straight to the bottom-right corner, same magnitude in
+     every direction, no fold past vertical;
+   - twist (rotation about the screen normal, top rolling
+     right/down/around) drives her by the top tip's own
+     displacement, (sin t, 1-cos t): top to the right creeps
+     right, top right-down sends her bottom-right, and
+     revirando the direction rotates continuously with the
+     phone, east -> bottom-right -> down -> bottom-left.
+   Compass guard: alpha drift alone moves the orientation
+   without moving gravity at all, so the orientation vector
+   is only trusted in proportion as gravity itself has moved
+   from neutral; with no alpha, no calibrated orientation or
+   a stale orientation feed, dev falls back to the gravity
+   projection change, scale*(gx-neutralGx, -(gy-neutralGy)),
+   both components scaled by the SAME factor so its direction
+   is still the tilt direction itself. Either way there is no
+   per-axis shaping, no jump and no cardinal sticking.
+   Dead zone and ramp are RADIAL now: magnitude below
+   TILT_DEAD is still, TILT_FULL is full speed, smoothstep in
+   between, direction untouched at every magnitude. Ownership
+   engages the moment dev leaves the dead zone and only hands
+   back after it stays near zero for a grace beat, so the
+   wander can never steal her mid-turn; a random relax is
+   cancelled if tilt takes over (food, tickle, grab and the
+   zap keep their approved priority). The lags are cut to
+   sensor tau 0.07s + drive tau 0.045s, her velocity answers at
+   rate 8 while tilt owns her, and her heading turns straight
+   to the DRIVE direction (cap 8.5 rad/s) instead of trailing
+   the velocity -- revirando, body and travel follow the turn
+   together. Wander/food heading is unchanged.
    Source: accelerationIncludingGravity first (the original
    iBug read the accelerometer); DeviceOrientation beta/gamma
    only as fallback, converted to the same gravity vector
    g=(sin(gamma)cos(beta), -sin(beta), -cos(beta)cos(gamma))
-   BEFORE any maths, so the gamma saturation above cancels
-   out (sin90 * cos70 = the true 0.34 of a 20-degree roll).
-   Platforms that report aIG with the opposite sign (Android
-   Chrome) are caught by dotting it against the orientation
-   gravity and flipping if they disagree.
-   scale=1/cos(neutralBeta), capped at 2: at a reading grip
-   (beta~55) a tray/pitch degree moves the gravity projection
-   by cos(beta), so this restores the old angular feel and
-   dead zones (8deg sideways, 10deg front/back, 18deg ramp,
-   now in sine units) while a roll, which moves gx at full
-   rate, simply saturates sooner. Calibration averages unit
-   gravity vectors (no wrap, no clamp), skipping the first
-   300ms after the OK tap so the tap jolt/flip cannot
-   contaminate "straight". Filters and hysteresis are the
-   approved anti-jitter ones, unchanged: sensor
-   low-pass tau 0.22s, drive low-pass tau 0.28s, ownership
-   above 0.10, hand-back below 0.045.
-   Hidden diagnostic: open with ?debug to see the raw
-   beta/gamma/alpha, raw accelerationIncludingGravity, the
-   filtered gravity, neutral, dev and drive, plus the build
-   version -- so a stale cache can never again masquerade as
-   a sensor bug. Without the parameter nothing is drawn. */
-var IBUG_VERSION='v27';
-var TILT_TAU=0.22, TILT_DRIVE_TAU=0.28,
-    TILT_DEAD_X=0.139, TILT_DEAD_Y=0.174, TILT_RAMP=0.309,
-    TILT_ENGAGE=0.10, TILT_RELEASE=0.045, TILT_MAX_SPEED=160;
+   BEFORE any maths. Platforms reporting aIG with the opposite
+   sign (Android Chrome) are caught by dotting it against the
+   orientation gravity and flipping if they disagree.
+   Calibration averages unit gravity vectors, skipping the
+   first 300ms after the OK tap so the tap jolt/flip cannot
+   contaminate "straight"; neutral only changes at OK, so
+   returning to straight always reads zero.
+   Hidden diagnostic: open with ?debug to see raw
+   beta/gamma/alpha, raw accelerationIncludingGravity, filtered
+   gravity, neutral, dev/drive with direction, ownership and
+   the build version -- so a stale cache can never again
+   masquerade as a sensor bug. Without the parameter nothing
+   is drawn. */
+var IBUG_VERSION='v28';
+var TILT_TAU=0.07, TILT_DRIVE_TAU=0.045,
+    TILT_DEAD=0.045, TILT_FULL=0.34,
+    TILT_ENGAGE_DEV=0.06, TILT_RELEASE_DEV=0.035,
+    TILT_RELEASE_GRACE=0.30, TILT_MAX_SPEED=160,
+    TILT_SWING_SCALE=0.85, TILT_TWIST_SCALE=0.48;
 var tilt={at:0,motionAt:0,src:'',
           fBeta:null,fGamma:null,fAlpha:null,
           rawBeta:null,rawGamma:null,rawAlpha:null,rawAcc:null,
           gx:0,gy:-0.819,gz:-0.574,
           neutralGx:0,neutralGy:-0.819,neutralGz:-0.574,
           neutralBeta:55,neutralGamma:0,scale:1.74,
-          devX:0,devY:0,driveX:0,driveY:0,owns:false,
+          devX:0,devY:0,devMag:0,driveX:0,driveY:0,owns:false,releaseT:0,
+          quat:null,neutralQuat:null,orientAt:0,twistDeg:0,orientDev:false,
           calibPending:false,calibStart:0,calibN:0,
-          calibGx:0,calibGy:0,calibGz:0,calibBeta:0,calibGamma:0};
+          calibGx:0,calibGy:0,calibGz:0,calibBeta:0,calibGamma:0,
+          calibQuat:[0,0,0,0],calibQuatN:0};
 function startTiltCalibration(){
   tilt.calibPending=true; tilt.calibStart=performance.now(); tilt.calibN=0;
   tilt.calibGx=0; tilt.calibGy=0; tilt.calibGz=0;
   tilt.calibBeta=0; tilt.calibGamma=0;
-  tilt.devX=0; tilt.devY=0;
-  tilt.driveX=0; tilt.driveY=0; tilt.owns=false;
+  tilt.devX=0; tilt.devY=0; tilt.devMag=0;
+  tilt.driveX=0; tilt.driveY=0; tilt.owns=false; tilt.releaseT=0;
+  tilt.neutralQuat=null; tilt.twistDeg=0; tilt.orientDev=false;
+  tilt.calibQuat=[0,0,0,0]; tilt.calibQuatN=0;
 }
-function tiltAxis(dev,dead){
-  var a=Math.abs(dev);
-  if(a<=dead)return 0;
-  var f=Math.min(1,(a-dead)/TILT_RAMP);
-  f=f*f*(3-2*f);
-  return dev<0?-f:f;
+/* Radial ramp (v28): only the magnitude is shaped, never the
+   direction -- a diagonal stays at its true angle from the
+   first creep to full speed, on either bug. */
+function tiltRamp(devMag){
+  if(devMag<=TILT_DEAD)return 0;
+  var f=Math.min(1,(devMag-TILT_DEAD)/(TILT_FULL-TILT_DEAD));
+  return f*f*(3-2*f);
 }
 function gravityFromOrientation(beta,gamma){
   var b=beta*Math.PI/180, g=gamma*Math.PI/180;
   return{x:Math.sin(g)*Math.cos(b),y:-Math.sin(b),z:-Math.cos(b)*Math.cos(g)};
+}
+/* Full orientation as a quaternion, W3C intrinsic Z-X'-Y''
+   (alpha about world z, beta about device x, gamma about
+   device y) -- the same convention the gravity formula above
+   comes from, so the two sources agree by construction. */
+function quatFromOrientation(alpha,beta,gamma){
+  var a=alpha*Math.PI/360, b=beta*Math.PI/360, g=gamma*Math.PI/360;
+  var ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b),
+      cg=Math.cos(g),sg=Math.sin(g);
+  /* q = qz(alpha) * qx(beta) * qy(gamma), [w,x,y,z] */
+  return[ca*cb*cg-sa*sb*sg,
+         ca*sb*cg-sa*cb*sg,
+         ca*cb*sg+sa*sb*cg,
+         sa*cb*cg+ca*sb*sg];
+}
+function quatMul(p,q){
+  return[p[0]*q[0]-p[1]*q[1]-p[2]*q[2]-p[3]*q[3],
+         p[0]*q[1]+p[1]*q[0]+p[2]*q[3]-p[3]*q[2],
+         p[0]*q[2]-p[1]*q[3]+p[2]*q[0]+p[3]*q[1],
+         p[0]*q[3]+p[1]*q[2]-p[2]*q[1]+p[3]*q[0]];
+}
+function quatConj(q){return[q[0],-q[1],-q[2],-q[3]];}
+/* Swing-twist dev from the calibrated pose (v28): swing is
+   the tray incline (rotation vector about a screen-plane
+   axis, mapped to screen axes), twist is turning the phone
+   in its own plane (top tip displacement). Returns null when
+   no calibrated orientation is available. */
+function orientationDev(){
+  if(!tilt.neutralQuat||!tilt.quat)return null;
+  var q=quatMul(quatConj(tilt.neutralQuat),tilt.quat);
+  if(q[0]<0)q=[-q[0],-q[1],-q[2],-q[3]];
+  var tn=Math.hypot(q[0],q[3]);
+  var twist=0, qTwist=[1,0,0,0];
+  if(tn>0.000001){
+    twist=-2*Math.atan2(q[3],q[0]); /* clockwise (top right) positive */
+    qTwist=[q[0]/tn,0,0,q[3]/tn];
+  }
+  tilt.twistDeg=twist*180/Math.PI;
+  var qs=quatMul(q,quatConj(qTwist));
+  if(qs[0]<0)qs=[-qs[0],-qs[1],-qs[2],-qs[3]];
+  var w=Math.max(-1,Math.min(1,qs[0]));
+  var ang=2*Math.acos(w);
+  if(ang>2.6)ang=2.6; /* far past any play pose: cap, never wrap-flip */
+  var sn=Math.sqrt(Math.max(0,1-w*w));
+  var ox=sn>0.000001?qs[1]/sn*ang:0;
+  var oy=sn>0.000001?qs[2]/sn*ang:0;
+  return{x:TILT_SWING_SCALE*oy+TILT_TWIST_SCALE*Math.sin(twist),
+          y:TILT_SWING_SCALE*ox+TILT_TWIST_SCALE*(1-Math.cos(twist))};
 }
 function finishTiltCalibration(now){
   var n=Math.max(1,tilt.calibN);
@@ -944,8 +1036,19 @@ function finishTiltCalibration(now){
   tilt.neutralGamma=cosB>0.2
     ?Math.asin(Math.max(-1,Math.min(1,tilt.neutralGx/cosB)))*180/Math.PI:0;
   tilt.scale=1/Math.max(0.5,Math.min(1,cosB));
+  if(tilt.calibQuatN>=3){
+    var qm=Math.hypot(tilt.calibQuat[0],tilt.calibQuat[1],
+                      tilt.calibQuat[2],tilt.calibQuat[3]);
+    if(qm>0.000001){
+      tilt.neutralQuat=[tilt.calibQuat[0]/qm,tilt.calibQuat[1]/qm,
+                        tilt.calibQuat[2]/qm,tilt.calibQuat[3]/qm];
+      tilt.quat=tilt.neutralQuat.slice();
+      tilt.orientAt=now;
+    }
+  }
   tilt.calibPending=false;
-  tilt.devX=0; tilt.devY=0; tilt.driveX=0; tilt.driveY=0; tilt.owns=false;
+  tilt.devX=0; tilt.devY=0; tilt.devMag=0;
+  tilt.driveX=0; tilt.driveY=0; tilt.owns=false; tilt.releaseT=0;
 }
 function setGravity(gx,gy,gz,src,now){
   var m=Math.hypot(gx,gy,gz);
@@ -976,9 +1079,43 @@ function onOrientation(beta,gamma,alpha){
   tilt.rawAlpha=(alpha===undefined?null:alpha);
   tilt.fBeta=beta; tilt.fGamma=gamma; tilt.fAlpha=tilt.rawAlpha;
   var now=performance.now();
-  /* accelerationIncludingGravity is the primary source; the
-     orientation gravity only drives while no motion sample
-     has arrived recently (permission granted for one only) */
+  if(tilt.rawAlpha!==null&&isFinite(tilt.rawAlpha)){
+    var q=quatFromOrientation(tilt.rawAlpha,beta,gamma);
+    if(!tilt.quat||now-tilt.orientAt>600){
+      tilt.quat=q; tilt.orientAt=now; /* first sample / gap: snap */
+    }else{
+      var dot=q[0]*tilt.quat[0]+q[1]*tilt.quat[1]+
+              q[2]*tilt.quat[2]+q[3]*tilt.quat[3];
+      /* a compass jump (>30deg between samples) is a glitch,
+         never a gesture -- even revirando fast moves ~6deg a
+         sample; drop it and keep the last good orientation */
+      if(dot<0.966&&now-tilt.orientAt<200){
+        /* glitch: keep tilt.quat, still update gravity below */
+      }else{
+        if(dot<0){q=[-q[0],-q[1],-q[2],-q[3]];dot=-dot;}
+        var dtO=Math.max(0.001,Math.min(0.25,(now-tilt.orientAt)/1000));
+        var ka=1-Math.exp(-dtO/TILT_TAU);
+        var nq=[tilt.quat[0]+(q[0]-tilt.quat[0])*ka,
+                tilt.quat[1]+(q[1]-tilt.quat[1])*ka,
+                tilt.quat[2]+(q[2]-tilt.quat[2])*ka,
+                tilt.quat[3]+(q[3]-tilt.quat[3])*ka];
+        var nm=Math.hypot(nq[0],nq[1],nq[2],nq[3])||1;
+        tilt.quat=[nq[0]/nm,nq[1]/nm,nq[2]/nm,nq[3]/nm];
+        tilt.orientAt=now;
+      }
+    }
+    if(tilt.calibPending&&state==='main'&&now-tilt.calibStart>=300){
+      var ref=tilt.calibQuatN?tilt.calibQuat:q;
+      var sgn=(q[0]*ref[0]+q[1]*ref[1]+q[2]*ref[2]+q[3]*ref[3])<0?-1:1;
+      for(var qi=0;qi<4;qi++)tilt.calibQuat[qi]+=sgn*q[qi];
+      tilt.calibQuatN++;
+    }
+  }
+  /* accelerationIncludingGravity is the primary gravity
+     source; the orientation gravity only drives while no
+     motion sample has arrived recently (permission granted
+     for one only). The quaternion above is tracked either
+     way, for the swing-twist split. */
   if(now-tilt.motionAt<800)return;
   var g=gravityFromOrientation(beta,gamma);
   setGravity(g.x,g.y,g.z,'orientation',now);
@@ -1002,38 +1139,65 @@ function onMotionGravity(ax,ay,az){
   setGravity(gx,gy,gz,'motion',now);
 }
 /* One physics step of tilt drive; returns drive magnitude.
-   No posture drift: neutral only changes at the OK
-   calibration, so returning to straight always reads zero,
-   never the opposite lean. */
+   dev is the swing-twist vector when a calibrated orientation
+   is live (tray incline + turning in the plane, see
+   orientationDev), gated by gravity having actually moved so
+   compass drift alone can never walk her; otherwise dev is
+   the gravity-projection change. Only dev's magnitude is
+   ramped, so direita+baixo points at the bottom-right corner
+   and turning the phone rotates the vector continuously --
+   no per-axis dead zone to stick at the cardinals, no asin
+   fold or sign jump past sideways/vertical. Ownership
+   engages as soon as dev leaves the radial dead zone and
+   hands back only after dev stays near zero for the grace
+   beat, so a rotating tilt whose magnitude dips mid-turn is
+   never stolen by the wander. */
 function tiltDriveStep(dt){
-  if(state!=='main')tilt.owns=false;
+  if(state!=='main'){tilt.owns=false;tilt.releaseT=0;}
   var fresh=state==='main'&&tilt.at&&(performance.now()-tilt.at)<1200;
   var tVecX=0,tVecY=0;
   if(fresh&&!tilt.calibPending){
-    tilt.devX=(tilt.gx-tilt.neutralGx)*tilt.scale;
-    /* pitch from the gravity projection length, in radians:
-       asin(|g_xy|) is the top axis' elevation angle, so top
-       away/toward responds symmetrically (raw gy saturates
-       near upright: beta 55->75 moved it only 0.15) and a
-       pure sideways roll, which conserves |g_xy|, adds no
-       spurious up/down push at all. */
-    var pp=Math.hypot(tilt.gx,tilt.gy); if(tilt.gy>0)pp=-pp;
-    var np=Math.hypot(tilt.neutralGx,tilt.neutralGy);
-    if(tilt.neutralGy>0)np=-np;
-    tilt.devY=Math.asin(Math.max(-1,Math.min(1,pp)))-
-              Math.asin(Math.max(-1,Math.min(1,np)));
-    tVecX=tiltAxis(tilt.devX,TILT_DEAD_X);
-    tVecY=tiltAxis(tilt.devY,TILT_DEAD_Y);
-  }else{tilt.devX=0;tilt.devY=0;}
+    var gravX=(tilt.gx-tilt.neutralGx)*tilt.scale;
+    var gravY=-(tilt.gy-tilt.neutralGy)*tilt.scale;
+    var gravMag=Math.hypot(gravX,gravY);
+    tilt.devX=gravX; tilt.devY=gravY; tilt.orientDev=false;
+    if(tilt.neutralQuat&&tilt.quat&&
+       (performance.now()-tilt.orientAt)<1200){
+      var od=orientationDev();
+      if(od){
+        var wgt=smoothstep(0.02,0.08,gravMag);
+        if(wgt>0){
+          tilt.devX=gravX+(od.x-gravX)*wgt;
+          tilt.devY=gravY+(od.y-gravY)*wgt;
+          tilt.orientDev=wgt>0.5;
+        }
+      }
+    }
+    tilt.devMag=Math.hypot(tilt.devX,tilt.devY);
+    if(tilt.devMag>0.0001){
+      var mag=tiltRamp(tilt.devMag)/tilt.devMag;
+      tVecX=tilt.devX*mag; tVecY=tilt.devY*mag;
+    }
+  }else{tilt.devX=0;tilt.devY=0;tilt.devMag=0;}
   var dk=1-Math.exp(-dt/TILT_DRIVE_TAU);
   tilt.driveX+=(tVecX-tilt.driveX)*dk;
   tilt.driveY+=(tVecY-tilt.driveY)*dk;
   var driveMag=Math.hypot(tilt.driveX,tilt.driveY);
-  if(state==='main'&&!tilt.owns&&driveMag>TILT_ENGAGE){
-    tilt.owns=true;bug.target=null;
-  }else if(tilt.owns&&driveMag<TILT_RELEASE){
-    tilt.owns=false;bug.target=null;
-    if(bug.mode==='idle')bug.rest=0.6;
+  if(state==='main'&&fresh&&!tilt.calibPending){
+    if(!tilt.owns&&tilt.devMag>TILT_ENGAGE_DEV){
+      tilt.owns=true; tilt.releaseT=0; bug.target=null; bug.rest=0;
+      /* a random relax must not sit on top of a deliberate
+         tilt; food/tickle/grab/zap keep their priority */
+      if(bug.mode==='relax'){bug.mode='idle';bug.t=0;bug.wiggle=0;}
+    }else if(tilt.owns){
+      if(tilt.devMag<TILT_RELEASE_DEV){
+        tilt.releaseT+=dt;
+        if(tilt.releaseT>=TILT_RELEASE_GRACE){
+          tilt.owns=false; tilt.releaseT=0; bug.target=null;
+          if(bug.mode==='idle')bug.rest=0.35;
+        }
+      }else tilt.releaseT=0;
+    }
   }
   return driveMag;
 }
@@ -1422,10 +1586,14 @@ function update(dt){
         bug.stuckT=0;bug.backT=0;play('eating');
       }
     }else if(tilt.owns){
+      /* v28: velocity answers fast (rate 8, was 2.8) so a
+         rotating tilt carries her around with it instead of
+         trailing a quarter-turn behind; the drive vector
+         itself is already direction-true (tiltDriveStep) */
       var dn=driveMag>1?1/driveMag:1;
       var dvx=tilt.driveX*dn*TILT_MAX_SPEED*sizeSpeed(),
           dvy=tilt.driveY*dn*TILT_MAX_SPEED*sizeSpeed();
-      var kk=1-Math.exp(-dt*2.8);
+      var kk=1-Math.exp(-dt*8);
       bug.vx+=(dvx-bug.vx)*kk; bug.vy+=(dvy-bug.vy)*kk;
       bug.x+=bug.vx*dt; bug.y+=bug.vy*dt; moving=true;
     }else if(bug.target){
@@ -1458,13 +1626,25 @@ function update(dt){
   bug.speed=Math.hypot(bug.x-prevX,bug.y-prevY)/Math.max(dt,0.001);
   /* Heading follows her velocity (not raw displacement, which the
      wall margin can contaminate) with a hard turn-rate cap
-     (3.4 rad/s) on top of the exponential approach, and only while
+     (3.2 rad/s) on top of the exponential approach, and only while
      she is really travelling (>9 u/s; pinned in a corner the wall
      bleeds velocity to zero and the body angle freezes calmly).
      The body angle can never oscillate frame by frame from sensor
-     noise. Bank leans into the (now bounded) turn. */
+     noise. Bank leans into the (now bounded) turn.
+     v28 exception, tilt only: while tilt owns her the heading
+     turns straight to the DRIVE direction, fast (rate 10, cap
+     8.5 rad/s), even pinned in the corner she is being tilted
+     into -- body and travel follow a rotating phone together
+     instead of the body trailing the velocity by a quarter
+     turn. Wander/food heading above is unchanged. */
   var velMag=Math.hypot(bug.vx,bug.vy);
-  if(velMag>9&&bug.mode!=='eat'&&bug.mode!=='grab'){
+  if(tilt.owns&&bug.mode==='idle'&&driveMag>0.02){
+    var tHeading=Math.atan2(tilt.driveX,-tilt.driveY);
+    var thd=((tHeading-bug.angle+Math.PI*3)%(Math.PI*2))-Math.PI;
+    var thStep=thd*(1-Math.exp(-dt*10));
+    var thMax=8.5*dt;
+    bug.angle+=Math.max(-thMax,Math.min(thMax,thStep));
+  }else if(velMag>9&&bug.mode!=='eat'&&bug.mode!=='grab'){
     var heading=Math.atan2(bug.vx,-bug.vy);
     var hd=((heading-bug.angle+Math.PI*3)%(Math.PI*2))-Math.PI;
     var hStep=hd*(1-Math.exp(-dt*4.2));
@@ -3034,7 +3214,7 @@ var lastAcc=null,shakeHits=[],shakeCool=0;
 window.addEventListener('devicemotion',function(e){
   var a=e.accelerationIncludingGravity;
   if(!a||a.x===null)return;
-  onMotionGravity(a.x,a.y,a.z); /* tilt drive (v27 gravity) */
+  onMotionGravity(a.x,a.y,a.z); /* tilt drive (v28 gravity vector) */
   if(lastAcc){
     var jerk=Math.hypot(a.x-lastAcc.x,a.y-lastAcc.y,a.z-lastAcc.z);
     var now=performance.now();
@@ -3057,12 +3237,12 @@ window.addEventListener('devicemotion',function(e){
   lastAcc={x:a.x,y:a.y,z:a.z};
 });
 
-/* GitHub Pages package only. v25 cache-proofing, v27: the old
+/* GitHub Pages package only. v25 cache-proofing, v28: the old
    cache-first worker served the PREVIOUS version on the first
    entry after every publish — which is how a fixed black band
    "came back" on his phone. Now: sw.js is fetched bypassing
    the HTTP cache (updateViaCache:'none'), an update check runs
-   on every entry, sw.js (v27) answers navigations network-first
+   on every entry, sw.js (v28) answers navigations network-first
    (revalidating, cache only as offline fallback) and, when a
    new worker replaces an old one, reloads its pages itself —
    so an old home-screen shortcut can never keep showing a
@@ -3080,7 +3260,7 @@ if(location.hostname.indexOf('github.io')>-1&&'serviceWorker' in navigator){
     .then(function(reg){swReg=reg;if(reg&&reg.update)reg.update().catch(function(){});})
     .catch(function(){});
 }
-/* v27: a page restored from the back/forward cache is the OLD
+/* v27/v28: a page restored from the back/forward cache is the OLD
    build frozen in memory -- tapping the published link again
    can resurrect it without any network or SW check, which is
    indistinguishable from "the fix did not work". Reload once
@@ -3091,10 +3271,12 @@ window.addEventListener('pageshow',function(e){
 });
 
 /* Hidden sensor diagnostic, only with ?debug in the address
-   (v27): raw beta/gamma/alpha, raw accelerationIncludingGravity,
-   filtered gravity vs calibrated neutral, dev/drive and the
-   build version, so direction and cache can be checked on the
-   phone itself. Without the parameter none of this exists. */
+   (v28): raw beta/gamma/alpha, raw accelerationIncludingGravity,
+   filtered gravity vs calibrated neutral, dev/drive with its
+   direction in degrees (0=right, 90=down, -90=up), ownership,
+   her heading and the build version, so direction and cache
+   can be checked on the phone itself. Without the parameter
+   none of this exists. */
 if(/[?&]debug\b/.test(location.search)){
   var dbg=document.createElement('div');
   dbg.style.cssText='position:fixed;left:8px;top:calc(8px + env(safe-area-inset-top,0px));'+
@@ -3115,10 +3297,14 @@ if(/[?&]debug\b/.test(location.search)){
       ' z='+fmt(tilt.neutralGz,3)+' beta='+fmt(tilt.neutralBeta,0)+
       ' scale='+fmt(tilt.scale)+'\n'+
       'dev x='+fmt(tilt.devX,3)+' y='+fmt(tilt.devY,3)+
-      '  drive x='+fmt(tilt.driveX)+' y='+fmt(tilt.driveY)+
+      ' |dev|='+fmt(tilt.devMag,3)+'\n'+
+      'drive x='+fmt(tilt.driveX)+' y='+fmt(tilt.driveY)+
+      ' dir='+fmt(Math.atan2(tilt.driveY,tilt.driveX)*180/Math.PI,0)+'deg'+
       ' owns='+tilt.owns+' calib='+tilt.calibPending+'\n'+
+      'twist='+fmt(tilt.twistDeg,0)+'deg orientDev='+tilt.orientDev+'\n'+
       'bug x='+fmt(bug.x,0)+' y='+fmt(bug.y,0)+
-      ' vx='+fmt(bug.vx,0)+' vy='+fmt(bug.vy,0)+' mode='+bug.mode;
+      ' vx='+fmt(bug.vx,0)+' vy='+fmt(bug.vy,0)+
+      ' heading='+fmt(bug.angle*180/Math.PI,0)+'deg mode='+bug.mode;
   },120);
 }
 syncMenu(); cv.style.visibility='hidden';
