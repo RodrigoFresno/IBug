@@ -25,7 +25,7 @@
      kept reporting even with content behind the bar. -->
 <meta name="theme-color" content="#1c1611">
 <title>iBug</title>
-<meta name="ibug-version" content="v29">
+<meta name="ibug-version" content="v30">
 <!-- ONE home-screen icon only, under a NEW file name (v13): the
      original icon in HD (ladybug on green, grey frame) from the
      approved 512 master, exact 180x180 iPhone size, solid
@@ -41,8 +41,12 @@
      one of the blurs seen when opening from the home screen. -->
 <link rel="apple-touch-startup-image" media="(device-width:390px) and (device-height:844px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="assets/startup-1170x2532.jpg">
 <link rel="preload" as="image" href="assets/default_tall.webp">
-<link rel="preload" as="image" href="assets/welcome_tall.webp">
-<link rel="preload" as="image" href="assets/menu_tall.webp">
+<!-- v30: welcome/menu art is NOT preloaded any more. Entry was
+     downloading splash+welcome+menu+instructions+thumbs+sprite
+     sheets (~5MB) all at once before she even appeared — the
+     "internet discada" he reported on both phones. Now only the
+     splash is eager; each next screen's art loads while he is
+     looking at the previous one (see deferArt). -->
 <!-- v17: stock/inside backgrounds are NOT preloaded any more;
      they load with the menu (warmBgs) instead of competing with
      the entry art and the sprite sheets at launch. -->
@@ -62,7 +66,6 @@
      any strip were ever left uncovered it would read as the
      app's own leather, never as a black band. */
   html,body{margin:0;padding:0;background-color:#1c1611;
-    background-image:url(assets/leather.webp);background-size:260px 320px;background-repeat:repeat;
     height:100%;height:100vh;height:100lvh;overflow:hidden;overscroll-behavior:none}
   body{position:fixed;left:0;top:0;right:0;font-family:Helvetica,Arial,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   /* --app-w/--app-h are set by JS from the full glass size (the
@@ -70,10 +73,13 @@
      tab); 100lvh is only the pre-JS fallback. Height is the
      LARGER of the JS size and 100lvh, anchored at the top, so
      the app box itself never ends above the last pixel. */
+  /* plain leather-brown under the opaque canvas (v30: the tiled
+     leather layer under everything was composited every frame
+     for nothing; splash/menu backdrops keep their leather, and
+     this colour is still never a black band) */
   #app{position:fixed;left:0;top:0;right:0;width:max(var(--app-w,100vw),100vw);min-width:100vw;
     height:max(var(--app-h,100lvh),100lvh);min-height:100lvh;
-    background-color:#1c1611;background-image:url(assets/leather.webp);
-    background-size:260px 320px;background-repeat:repeat;overflow:hidden;touch-action:none}
+    background-color:#1c1611;overflow:hidden;touch-action:none}
   #cv{position:absolute;left:0;top:0;display:block;touch-action:none}
   /* transparent overlay she walks (and eats) on over the
      instructions art; pointer-events none so taps land below */
@@ -110,12 +116,12 @@
      completed whole from the original sprite) so nothing is cut and
      no black bar remains. On other ratios the leather backdrop fills
      the rest; the art itself is never cropped or distorted. */
-  #splash{position:absolute;inset:0;z-index:8;display:none;background-image:url(assets/leather.webp);background-size:260px 320px;background-repeat:repeat}
+  #splash{position:absolute;inset:0;z-index:8;display:none;background-image:url(assets/leather_tile.webp);background-size:260px 320px;background-repeat:repeat}
   #splash.on{display:block}
   #splash img{position:absolute;left:50%;top:50%;width:min(100vw,46.21vh);width:min(100vw,calc(var(--vis-h,100dvh)*0.4621));aspect-ratio:1170/2532;transform:translate(-50%,-50%);display:block}
   .overlay{position:absolute;inset:0;display:none}
   .overlay.on{display:block}
-  .backdrop{position:absolute;inset:0;background-image:url(assets/leather.webp);background-size:260px 320px;background-repeat:repeat}
+  .backdrop{position:absolute;inset:0;background-image:url(assets/leather_tile.webp);background-size:260px 320px;background-repeat:repeat}
   /* Menu/instructions stage fits ABOVE the bottom safe area (home
      indicator / shell tab bar): in his screen recording OK and
      INSTRUCTIONS sat half-hidden behind the bottom bar. The leather
@@ -195,7 +201,7 @@
   <div class="overlay" id="menu">
     <div class="backdrop"></div>
     <div class="stage">
-      <img class="art" src="assets/menu_tall.webp" alt="">
+      <img class="art" id="menuArt" data-src="assets/menu_tall.webp" alt="">
       <!-- switch centres measured on the tall art's label text rows
            (20.83 / 31.44 / 37.66 / 49.29%): they sat up to 1% high -->
       <button class="switch" id="swCute" aria-label="Joaninha" style="left:64.5%;top:20.83%"></button>
@@ -215,7 +221,7 @@
   <div class="overlay" id="instructions">
     <div class="backdrop"></div>
     <div class="stage">
-      <img class="art" src="assets/instructions_tall.webp" alt="">
+      <img class="art" id="instrArt" data-src="assets/instructions_tall.webp" alt="">
       <button id="instrBack" aria-label="Voltar ao menu">VOLTAR</button>
     </div>
   </div>
@@ -229,9 +235,20 @@
 var $=function(id){return document.getElementById(id)};
 var app=$('app'), cv=$('cv'), bugCv=$('bugCv');
 var bugCtx=bugCv.getContext('2d');
-/* alpha:false — the canvas is always fully painted, so the
-   compositor skips blending it with the page every frame. */
+/* alpha:false — one opaque canvas. v30: the background picture
+   is repainted only inside the dirty region she/crumbs touched
+   (clipped), never the whole 1170x2532 every frame as in v29
+   (2.96M pixels a frame before she even moved, measured). A
+   separate transparent layer was tried and dropped: compositing
+   two full-res layers costs more than the clipped repaint. */
 var ctx=cv.getContext('2d',{alpha:false});
+var bgDirty=true, mainDirtyFull=true, mainPrevRect=null;
+/* deferred screen art: loaded while he looks at the screen
+   before it, never all at entry (v30) */
+function deferArt(id){
+  var el=$(id);
+  if(el&&!el.getAttribute('src')&&el.dataset.src)el.src=el.dataset.src;
+}
 
 /* ---------- settings (original keys) ---------- */
 /* Read from the original binary: iBugSizeKey stores BugSize itself
@@ -286,7 +303,9 @@ function img(src){
   return i;
 }
 var IMG={
-  stock:img('assets/stock_tall.webp'),
+  /* v30: stock/inside/crumb all load from the menu on, not at
+     entry (warmBgs/warmFx create them) */
+  stock:null,
   /* Inside-of-the-phone screen: the WHOLE iPhone 16e interior (iFixit
      teardown photo, dentro-16e.png) in FRONT orientation, as seen behind
      the screen glass: logic-board strip on the left, big battery on the
@@ -297,15 +316,14 @@ var IMG={
      Fills the 1170x2532 screen undistorted, no white margin.
      v17: created lazily by warmBgs() at the menu, not at launch. */
   inside:null,
-  crumb:img('assets/crumb.webp')
+  crumb:null
   /* v22: the zap bolt is the approved plasma sprite sequence
      (raio-plasma-01..08, etapa 2: "nossa está perfeito"), loaded
      lazily by loadPlasma() in the menu; smoke is drawn live.
      The old v14 bolt/smoke atlases stay in the package unused. */
 };
 var customStart=null, customBg=null; // Image objects from Photos (his screenshot lives only on the device)
-/* warm both desk backgrounds as soon as they exist (see warmBgs) */
-IMG.stock.addEventListener('load',function(){warmBgs()});
+/* desk backgrounds are created+warmed from the menu (warmBgs) */
 
 /* ---------- sprite tiers (v17 performance) ----------
    The v15 HD sheets are correctly sized for a gigantona (at
@@ -317,10 +335,9 @@ IMG.stock.addEventListener('load',function(){warmBgs()});
    every single frame, from >500MB of decoded sheets. That is
    what travava.
    Now two tiers of the SAME artwork, only one resident:
-   - 'md': exact half-size sheets (antenna tiles 510x330, leg
-     tiles 210x420, shell 752x1100). Still larger than her
-     on-glass size up to ~1.24x, so normal-size sharpness is
-     unchanged; decoded resident drops from ~506MB to ~124MB.
+   - 'md': v30 right-sized sheets (antenna tiles 425x275, leg
+     tiles 175x350, shell 470x688 — the exact assembly size).
+     Normal-size sharpness unchanged; decoded resident ~81MB.
    - 'hd': the v15 sheets, loaded only while she is actually
      growing past ~1.10x (preloaded) and swapped in at 1.24x
      (the md antenna tile, 510px, still covers her 508px
@@ -331,14 +348,21 @@ IMG.stock.addEventListener('load',function(){warmBgs()});
      is ever loaded. */
 var SPR={tier:(S.size>1.24?'hd':'md'),md:null,hd:null,loading:{}};
 function spriteSet(tier){
-  var hd=tier==='hd', suf=hd?'_hd':'_md';
+  var hd=tier==='hd', suf=hd?'_hd':'_sm';
+  /* v30 'sm' normal-size sheets: the same artwork pre-resized
+     offline (high-quality) to the exact tile size the assembly
+     draws (antenna 425x275, legs 175x350, shell 470x688), so
+     per-frame assembly is a 1:1 blit and decoded resident
+     drops from ~117MB to ~81MB — on iOS the old 3570x2970
+     antenna sheets kept getting evicted and re-decoded
+     mid-walk. Gigantona still swaps to the full HD sheets. */
   return{tier:tier,ready:false,
     shell:img('assets/'+(S.cute?'shell_cute':'shell')+suf+'.webp'),
     antennaA:img('assets/antenna_a'+suf+'.webp'),
     antennaB:img('assets/antenna_b'+suf+'.webp'),
     legsL:img('assets/legs_left'+suf+'.webp'),
     legsR:img('assets/legs_right'+suf+'.webp'),
-    legW:hd?420:210,legH:hd?840:420,antW:hd?1020:510,antH:hd?660:330};
+    legW:hd?420:175,legH:hd?840:350,antW:hd?1020:425,antH:hd?660:275};
 }
 function setImages(set){return[set.shell,set.antennaA,set.antennaB,set.legsL,set.legsR];}
 function loadTier(tier){
@@ -372,6 +396,8 @@ function freeTier(tier){
    wanted tier loads, the resident tier keeps drawing (briefly
    upscaled, never blank). */
 function ensureSprites(){
+  if(state==='splash')return; /* sheets load from welcome on (v30) */
+  if(!SPR[SPR.tier])loadTier(SPR.tier);
   if(SPR.tier==='md'&&bug.sizeTarget>1.10)loadTier('hd');
   if(SPR.tier==='hd'&&bug.sizeTarget<1.18)loadTier('md');
   var want=bug.size>1.24?'hd':(bug.size<1.12?'md':SPR.tier);
@@ -382,7 +408,9 @@ function ensureSprites(){
     warmFxSoon();
   }
 }
-loadTier(SPR.tier);
+/* v30: sheets load from the welcome screen on (show()), not at
+   launch competing with the splash art. ensureSprites() also
+   loads the resident tier if the game is reached first. */
 
 /* ---------- IndexedDB photos ---------- */
 var idb=null;
@@ -416,13 +444,18 @@ function blobToImg(blob,cb){
   i.onload=function(){cb(i,url)}; i.onerror=function(){cb(null)};
   i.src=url;
 }
+var menuSeen=false;
 function refreshThumbs(){
+  if(!menuSeen)return; /* thumbs live in the menu; loading their
+     pictures at entry was part of the discada (v30) */
   $('thumbStart').src=customStart?customStart.src:'assets/stock_tall.webp';
-  $('thumbBg').src=customBg?customBg.src:'assets/inside16e.webp';
+  /* the inside picture (749KB) only loads once the menu is
+     actually opened, not at entry (v30) */
+  if(menuSeen)$('thumbBg').src=customBg?customBg.src:'assets/inside16e.webp';
 }
 idbOpen(function(){
-  idbGet('start',function(b){blobToImg(b,function(i){customStart=i;refreshThumbs();warmBgs()})});
-  idbGet('bg',function(b){blobToImg(b,function(i){customBg=i;refreshThumbs();warmBgs()})});
+  idbGet('start',function(b){blobToImg(b,function(i){customStart=i;refreshThumbs();bgDirty=true;})});
+  idbGet('bg',function(b){blobToImg(b,function(i){customBg=i;refreshThumbs();bgDirty=true;})});
 });
 refreshThumbs();
 
@@ -715,6 +748,7 @@ function advanceDesk(dt){
     deskAnim=0;
     if(deskTarget!==null){
       deskOn=deskTarget; deskTarget=null; /* the one state change */
+      bgDirty=true; /* settled side painted once, then static */
       if(onCircuit())shockTimer=1.1; /* first zap only after settling */
     }
   }
@@ -891,7 +925,7 @@ function cancelShock(){
    the same vector -- that part was right and simple.
    Calibration at the OK tap as before. ?debug still shows
    the sensors and the build version. */
-var IBUG_VERSION='v29';
+var IBUG_VERSION='v30';
 var TILT_TAU=0.12, TILT_DRIVE_TAU=0.18,
     TILT_DEAD=0.06, TILT_FULL=0.34,
     TILT_ENGAGE_DEV=0.085, TILT_RELEASE_DEV=0.05,
@@ -1116,8 +1150,11 @@ if(STANDALONE&&!EMBEDDED)document.documentElement.classList.add('standalone');
 /* Large-viewport probe: 100lvh is the height behind the
    dynamic bars; innerHeight/visualViewport only ever report
    the dynamic (dvh) height. Measured, never assumed. */
-var lvhProbe=null;
+var lvhProbe=null, lvhCache=0, lvhCacheW=0;
 function largeViewportH(){
+  /* 100lvh only changes with orientation/width; reading
+     offsetHeight forces layout, so cache it (v30) */
+  if(lvhCache>0&&lvhCacheW===window.innerWidth)return lvhCache;
   try{
     if(!lvhProbe){
       lvhProbe=document.createElement('div');
@@ -1125,7 +1162,8 @@ function largeViewportH(){
         'height:100vh;height:100lvh;visibility:hidden;pointer-events:none';
       document.body.appendChild(lvhProbe);
     }
-    return lvhProbe.offsetHeight||0;
+    lvhCache=lvhProbe.offsetHeight||0; lvhCacheW=window.innerWidth;
+    return lvhCache;
   }catch(e){return 0;}
 }
 function viewSize(){
@@ -1173,8 +1211,19 @@ function viewSize(){
   return{w:Math.round(vw),h:Math.round(vh),
          visH:Math.round(visH),full:full};
 }
+var SMOKE_SCALE=0.66;
+var smokeCv=document.createElement('canvas'), smokeCtx=smokeCv.getContext('2d');
 function resize(){
   var vs=viewSize();
+  /* v30: visualViewport scroll/resize fires in bursts in a
+     Safari tab; if nothing actually changed, do not touch CSS
+     vars or layout at all (the old code set them every call). */
+  if(vs.w===view.cssW&&vs.h===view.cssH&&vs.visH===view.visH&&
+     vs.full===view.full&&view.cssW>0){
+    var vv0=window.visualViewport;
+    var off0=(STANDALONE&&vs.full&&vv0)?Math.round(vv0.offsetTop||0):0;
+    if(off0===view.offsetTop)return;
+  }
   var root=document.documentElement;
   /* fullglass = sized from the physical screen (canvas, photo
      and splash cover to the last pixel, Safari tab included);
@@ -1207,10 +1256,22 @@ function resize(){
   view.s=vs.w/320; view.w=320; view.h=vs.h/view.s;
   cv.style.width=vs.w+'px'; cv.style.height=vs.h+'px';
   cv.width=Math.round(vs.w*dpr); cv.height=Math.round(vs.h*dpr);
-  bugCv.style.width=vs.w+'px'; bugCv.style.height=vs.h+'px';
-  bugCv.width=cv.width; bugCv.height=cv.height;
-  bugCtx.imageSmoothingEnabled=true;
-  try{bugCtx.imageSmoothingQuality='medium'}catch(e){}
+  /* smoke renders below CSS resolution and is upscaled: it is
+     soft haze, the upscale is invisible, and the held
+     smoke-fill was 16-20M alpha-blended pixels a frame at
+     DPR 3 (measured v30) */
+  smokeCv.width=Math.max(2,Math.round(vs.w*SMOKE_SCALE));
+  smokeCv.height=Math.max(2,Math.round(vs.h*SMOKE_SCALE));
+  /* the instructions overlay canvas (another full 1170x2532
+     layer) is only allocated while instructions are open */
+  if(state==='instructions'){
+    bugCv.style.width=vs.w+'px'; bugCv.style.height=vs.h+'px';
+    bugCv.width=cv.width; bugCv.height=cv.height;
+    bugCtx.imageSmoothingEnabled=true;
+    try{bugCtx.imageSmoothingQuality='medium'}catch(e){}
+    bugCvDirty=null;
+  }
+  bgDirty=true; mainDirtyFull=true;
   /* canvas resize resets context state; set smoothing once here
      (never per frame: v16 re-set imageSmoothingQuality on every
      draw). The assembled sprite canvas is already ~1:1 with the
@@ -1615,9 +1676,16 @@ function bgCanvas(im,custom){
   }
   bgCache[key]=c; return c;
 }
-function drawCover(im,dx,custom){
+function drawCoverTo(g,im,dx,custom){
   if(!im||!im.naturalWidth)return;
-  ctx.drawImage(bgCanvas(im,custom),dx||0,0,320,view.h);
+  /* exact-ratio picture (his screenshot on the 16e, stock_tall,
+     inside16e): draw the image itself, no duplicate full-res
+     cache canvas resident beside it (v30) */
+  if(custom&&Math.abs((im.naturalWidth/im.naturalHeight)-(320/view.h))/(320/view.h)<0.005){
+    g.drawImage(im,dx||0,0,320,view.h);
+    return;
+  }
+  g.drawImage(bgCanvas(im,custom),dx||0,0,320,view.h);
 }
 /* The board picture is already composed at the 16e's screen ratio, so it
    covers the whole screen undistorted (custom:true = cover-crop path),
@@ -1635,14 +1703,24 @@ function curBg(){ return bgFor(deskOn); }
    slide started. Warmed when the pictures load, when he enters
    the game, after a photo change and after a resize settles. */
 function warmBgs(){
+  /* desk pictures load from the menu on, never at entry (v30);
+     resize() also schedules this, hence the guard */
+  if(!menuSeen&&state!=='main')return;
   try{
+    if(!IMG.stock){
+      IMG.stock=img('assets/stock_tall.webp');
+      IMG.stock.addEventListener('load',function(){bgDirty=true;});
+    }
     if(!IMG.inside){
       IMG.inside=img('assets/inside16e.webp');
-      IMG.inside.addEventListener('load',function(){warmBgs()});
+      IMG.inside.addEventListener('load',function(){warmBgs();bgDirty=true;});
     }
-    var a=bgFor(false), b=bgFor(true);
-    if(a.im&&a.im.naturalWidth)bgCanvas(a.im,a.custom);
-    if(b.im&&b.im.naturalWidth)bgCanvas(b.im,b.custom);
+    /* decode both desk pictures ahead of the swipe; the bg
+       layer draws them directly (exact ratio), so no full-res
+       cache canvases are built or kept (v30) */
+    [bgFor(false),bgFor(true)].forEach(function(b){
+      if(b.im&&b.im.decode)b.im.decode().catch(function(){});
+    });
   }catch(e){}
 }
 /* Pre-build the zap effects while he is in the menu, never on
@@ -1659,7 +1737,10 @@ function warmFxSoon(){
 }
 function warmFx(){
   try{
-    loadPlasma(); /* 8 plasma frames decoded before the first zap */
+    if(!IMG.crumb)IMG.crumb=img('assets/crumb.webp');
+    /* v30: plasma frames (8 x 640x1600, ~31MB decoded) load when
+       she first slides inside (doSwipe), not in the menu — they
+       sat resident through the whole home-screen walk. */
     makeSmokeSprites(); /* puffs + wisps + spirals + veil + ember */
     var set=spr();
     if(set&&set.ready&&set.shell.naturalWidth)getBurnt();
@@ -2340,6 +2421,32 @@ function drawSmoke(){
 function drawShockOverlay(){
   if(deskAnim>0)return; /* never over the slide */
   if(bug.mode!=='shock'&&!smokeParts.length&&smokeFill<=0.01)return;
+  /* v30: all the smoke (burst plume, screen-fill fog, fumacinha
+     particles) renders into the CSS-resolution smoke layer and
+     is upscaled in one blit. At DPR 3 the held smoke-fill was
+     up to 175 huge rotated alpha sprites = 16-20M blended
+     pixels a frame (measured); the haze is soft, so DPR 1
+     smoke over the DPR 3 scene is visually the same. The
+     chamuscando coals and the plasma bolt stay on the main
+     canvas, sharp, over the smoke. */
+  var hasSmoke=(bug.mode==='shock'&&smokePuffs.length)||smokeFill>0.01||smokeParts.length;
+  if(hasSmoke){
+    /* blit only the smoke's bounding box (the screen-fill fog
+       is the only full-screen case, while held) */
+    var sb=smokeBounds()||{x0:0,y0:0,x1:320,y1:view.h};
+    var ss=view.s*SMOKE_SCALE;
+    smokeCtx.setTransform(1,0,0,1,0,0);
+    smokeCtx.clearRect(sb.x0*ss,sb.y0*ss,(sb.x1-sb.x0)*ss,(sb.y1-sb.y0)*ss);
+    smokeCtx.setTransform(ss,0,0,ss,0,0);
+    smokeCtx.globalAlpha=1; smokeCtx.globalCompositeOperation='source-over';
+    var mainCtx2=ctx; ctx=smokeCtx;
+    if(bug.mode==='shock')drawSmoke();
+    drawSmokeFill();
+    drawSmokeParts();
+    ctx=mainCtx2;
+    ctx.drawImage(smokeCv,sb.x0*ss,sb.y0*ss,(sb.x1-sb.x0)*ss,(sb.y1-sb.y0)*ss,
+                  sb.x0,sb.y0,sb.x1-sb.x0,sb.y1-sb.y0);
+  }
   /* v21: no luminous disc under her — a big circular glow on
      her is the bola he rejected, whatever phase it belongs to.
      v22: burst plume, then the screen-fill fog, then the
@@ -2349,9 +2456,6 @@ function drawShockOverlay(){
      v23: fumacinha is TODOS os efeitos juntos (filetes+nuvem+
      espirais+brasinhas+véu) and the chamuscando coals glow
      through it on her burnt body, under the bolt. */
-  if(bug.mode==='shock')drawSmoke();
-  drawSmokeFill();
-  drawSmokeParts();
   drawChamuscando();
   if(bug.mode==='shock')drawBolt();
 }
@@ -2473,7 +2577,7 @@ function getShadow(){
 /* crumbs on whichever canvas ctx points at: the game, or the
    transparent overlay over the instructions art (v18) */
 function drawCrumbs(){
-  if(!IMG.crumb.naturalWidth)return;
+  if(!IMG.crumb||!IMG.crumb.naturalWidth)return;
   var nowMs=performance.now();
   for(var ci=0;ci<crumbs.length;ci++){
     var c=crumbs[ci];
@@ -2482,49 +2586,109 @@ function drawCrumbs(){
     ctx.drawImage(IMG.crumb,c.x-w/2,c.y-h/2,w,h);
   }
 }
+/* Region that must be repainted this frame, in design units:
+   her exact rotated bounding box + crumbs, or the whole screen
+   (null) while smoke/bolt are up — they can touch anything. */
+function smokeBounds(){
+  if(smokeFill>0.01)return{x0:0,y0:0,x1:320,y1:view.h};
+  var sb={x0:1e9,y0:1e9,x1:-1e9,y1:-1e9};
+  if(bug.mode==='shock'&&bug.t<3.05){
+    var bs2=Math.min(1.7,0.7+0.38*bug.size);
+    sb.x0=Math.min(sb.x0,bug.x-200*bs2); sb.x1=Math.max(sb.x1,bug.x+200*bs2);
+    sb.y0=Math.min(sb.y0,bug.y-300*bs2); sb.y1=Math.max(sb.y1,bug.y+150*bs2);
+  }
+  for(var si=0;si<smokeParts.length;si++){
+    var sp2=smokeParts[si], sr=sp2.s1;
+    sb.x0=Math.min(sb.x0,sp2.x-sr); sb.x1=Math.max(sb.x1,sp2.x+sr);
+    sb.y0=Math.min(sb.y0,sp2.y-sr*2.1); sb.y1=Math.max(sb.y1,sp2.y+sr);
+  }
+  if(sb.x1<sb.x0)return null;
+  sb.x0=Math.max(0,sb.x0); sb.y0=Math.max(0,sb.y0);
+  sb.x1=Math.min(320,sb.x1); sb.y1=Math.min(view.h,sb.y1);
+  return sb;
+}
+function frameDirtyRect(){
+  if(smokeFill>0.01)return null; /* fog covers the whole screen */
+  var base=0.66*bug.size*(bug.mode==='grab'?1.07:1);
+  var a=bug.rangle+bug.rwiggle, ca=Math.cos(a), sa=Math.sin(a);
+  var rect={x0:1e9,y0:1e9,x1:-1e9,y1:-1e9};
+  var corners=[[-105,-158],[105,-158],[105,154],[-105,154]];
+  for(var i=0;i<4;i++){
+    var lx=corners[i][0]*base, ly=corners[i][1]*base;
+    var wx=bug.rx+lx*ca-ly*sa, wy=bug.ry+lx*sa+ly*ca;
+    if(wx<rect.x0)rect.x0=wx; if(wx>rect.x1)rect.x1=wx;
+    if(wy<rect.y0)rect.y0=wy; if(wy>rect.y1)rect.y1=wy;
+  }
+  for(var j=0;j<crumbs.length;j++){
+    var c=crumbs[j], cr=26*c.scale+6;
+    rect.x0=Math.min(rect.x0,c.x-cr); rect.y0=Math.min(rect.y0,c.y-cr);
+    rect.x1=Math.max(rect.x1,c.x+cr); rect.y1=Math.max(rect.y1,c.y+cr);
+  }
+  /* zap region: smoke bounds + the bolt's path from its circuit
+     part to her body, so a normal zap repaints its region only,
+     not the whole screen (v30) */
+  if(bug.mode==='shock'||smokeParts.length){
+    var sb=smokeBounds();
+    if(sb){
+      rect.x0=Math.min(rect.x0,sb.x0); rect.y0=Math.min(rect.y0,sb.y0);
+      rect.x1=Math.max(rect.x1,sb.x1); rect.y1=Math.max(rect.y1,sb.y1);
+    }
+    if(boltActive()&&boltSrc){
+      var pad=110;
+      rect.x0=Math.min(rect.x0,boltSrc.x-pad); rect.y0=Math.min(rect.y0,boltSrc.y-pad);
+      rect.x1=Math.max(rect.x1,boltSrc.x+pad); rect.y1=Math.max(rect.y1,boltSrc.y+pad);
+    }
+  }
+  return rect;
+}
 function draw(){
   ctx.setTransform(view.dpr*view.s,0,0,view.dpr*view.s,0,0);
-  /* The background picture covers the whole canvas, so the v16
-     full-screen black fillRect under it was a second 1170x2532
-     paint every frame for nothing. Fill only while a background
-     has not loaded yet (nothing of the previous pose survives:
-     the picture repaint below is still whole-canvas). */
   ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
-  var bgReady=deskAnim>0&&deskTarget!==null
-    ?(bgFor(deskOn).im&&bgFor(deskOn).im.naturalWidth&&bgFor(deskTarget).im&&bgFor(deskTarget).im.naturalWidth)
-    :(curBg().im&&curBg().im.naturalWidth);
-  if(!bgReady){ctx.fillStyle='#000';ctx.fillRect(0,0,320,view.h);}
+  /* v30: repaint the background only where last frame + this
+     frame draw (clipped to the dirty union). v29 repainted
+     background+bug over all 1170x2532 every frame; measured
+     ~4M dest pixels/frame, ~18fps under 4x CPU throttle in
+     software raster — the travando on both phones. */
+  var rect=frameDirtyRect();
+  var full=mainDirtyFull||bgDirty||!rect||!mainPrevRect||deskAnim>0;
+  var u=null;
+  if(!full){
+    u={x0:Math.min(rect.x0,mainPrevRect.x0),y0:Math.min(rect.y0,mainPrevRect.y0),
+       x1:Math.max(rect.x1,mainPrevRect.x1),y1:Math.max(rect.y1,mainPrevRect.y1)};
+  }
   if(deskAnim>0&&deskTarget!==null){
     /* Both backgrounds side by side, sliding together in the
        swipe direction: progress runs 0 -> 1 (deskAnim 1 -> 0),
        the settled side leaves toward -deskDir and the target
        side enters from +deskDir, meeting edge to edge with no
-       gap, no overlap swap and no snap at either end. At
-       progress 0 the old screen is exactly where it was; at
-       progress 1 the new screen is exactly at 0, which is where
-       the settled draw below puts it. She is drawn after this,
-       on top, at her unchanged position throughout. */
+       gap, no overlap swap and no snap at either end. Full
+       repaint only while the slide runs (~0.45s). */
     var prog=1-deskAnim, de=prog*prog*(3-2*prog);
     var offTo=deskDir*320*(1-de), offFrom=offTo-deskDir*320;
     var fb=bgFor(deskOn), tb=bgFor(deskTarget);
-    drawCover(fb.im,offFrom,fb.custom);
-    drawCover(tb.im,offTo,tb.custom);
-  }else{ var b=curBg(); drawCover(b.im,0,b.custom); }
-
+    if(!(fb.im&&fb.im.naturalWidth)||!(tb.im&&tb.im.naturalWidth)){
+      ctx.fillStyle='#1c1611'; ctx.fillRect(0,0,320,view.h);
+    }
+    drawCoverTo(ctx,fb.im,offFrom,fb.custom);
+    drawCoverTo(ctx,tb.im,offTo,tb.custom);
+  }else{
+    var b=curBg();
+    ctx.save();
+    if(!full){ctx.beginPath();ctx.rect(u.x0,u.y0,u.x1-u.x0,u.y1-u.y0);ctx.clip();}
+    if(b.im&&b.im.naturalWidth){
+      drawCoverTo(ctx,b.im,0,b.custom);
+      bgDirty=false;
+    }else{
+      ctx.fillStyle='#1c1611'; ctx.fillRect(0,0,320,view.h);
+      /* bgDirty stays: retried next frame until it lands */
+    }
+    ctx.restore();
+  }
+  mainDirtyFull=false;
+  mainPrevRect=rect;
   drawCrumbs();
-
-  /* Bug assembled in the ORIGINAL container coordinates and layer order
-     read from the app binary (188x300 BugTop view): BugLeft centre
-     (35,172) and BugRight centre (150,172), both 70x140, then the shell
-     (BugOver/BugOverCute, centre (95,152) 188x275 — Nice Bug only swaps
-     which shell is opaque), then BugAntenna centre (95,82) 170x110 LAST,
-     on top, in BOTH modes. The antenna artwork includes her head, and
-     the front legs connect to that head: drawing it under the shell, or
-     omitting it in Nice Bug mode, left a front leg floating loose beside
-     the ladybug's small head. Both leg sides use the SAME frame, as in
-     the original animation arrays (002..050). */
-  /* Uniform BugSize scale (original CATransform3DScale(BugSize,BugSize,1)):
-     legs, shell, head and antennae grow together, never detach. */
+  /* Bug assembled in the ORIGINAL container coordinates and layer
+     order (see drawBugSprite); uniform BugSize scale. */
   drawBugSprite();
   drawShockOverlay();
 }
@@ -2552,18 +2716,32 @@ function draw(){
    At normal size: ~1.17M source pixels axis-aligned + a
    475x750 blit, against 4.69M rotated. Idle/resting, most
    frames are a pure cache hit. */
-var bugCache={key:'',cv:null};
-var BUG_K_STEPS=[1.6,2,2.5,3.2,4,5,6.4,8];
+var bugCache={key:'',cv:null,at:0,force:'',since:99};
+var BUG_K_STEPS=[1.6,1.8,2,2.25,2.5,2.8,3.2,3.6,4,4.5,5,5.6,6.4,7.2,8];
 function bugSpriteCanvas(){
   var set=spr(); if(!set)return null;
   var lf=bug.legRest>0.5?0:1+(Math.round(bug.rleg)%49);
   var af=Math.round(bug.rant)%125;
   var burntQ=Math.round(burntAmount()*16)/16;
-  var need=view.dpr*view.s*0.66*bug.size*(bug.mode==='grab'?1.07:1);
+  /* 0.94 allowance: assembling a hair under glass resolution
+     and letting the final blit upscale ~6% is invisible, and
+     the finer k steps stop the old 2.41->2.5 overshoot */
+  var need=view.dpr*view.s*0.66*bug.size*(bug.mode==='grab'?1.07:1)*0.92;
   var k=BUG_K_STEPS[BUG_K_STEPS.length-1];
   for(var i=0;i<BUG_K_STEPS.length;i++){if(BUG_K_STEPS[i]>=need){k=BUG_K_STEPS[i];break;}}
   var key=set.tier+'|'+(S.cute?1:0)+'|'+lf+'|'+af+'|'+burntQ+'|'+k;
   if(key===bugCache.key&&bugCache.cv)return bugCache.cv;
+  /* v30: legs/antennae rebuild at most ~30x/s. Her position,
+     angle, wiggle and squash still update every display frame
+     in the blit transform, so she glides at full rate; only
+     the limb cycle steps at 30 — and the assembly (4 scaled
+     draws from the big sheets, the single most expensive
+     thing in the frame, measured) stops running 60-120x/s.
+     Tier/shell/burnt/size-bucket changes always rebuild now. */
+  var force=set.tier+'|'+(S.cute?1:0)+'|'+(Math.round(burntQ*8)/8)+'|'+k;
+  bugCache.since++;
+  if(bugCache.cv&&bugCache.key&&force===bugCache.force&&
+     bugCache.since<2)return bugCache.cv;
   if(!bugCache.cv)bugCache.cv=document.createElement('canvas');
   var c=bugCache.cv, W=Math.round(190*k), H=Math.round(300*k);
   if(c.width!==W||c.height!==H){c.width=W;c.height=H;}
@@ -2571,7 +2749,12 @@ function bugSpriteCanvas(){
   g.setTransform(k,0,0,k,0,0);
   g.clearRect(0,0,190,300);
   g.imageSmoothingEnabled=true;
-  try{g.imageSmoothingQuality=k>=6.4?'high':'medium';}catch(e){}
+  /* 'low' (bilinear): the tiles are supersampled sources
+     (antenna 510->425, shell 752->470), and medium/high
+     downscale filtering from the huge sheets was the frame
+     killer in software raster (measured ~4x the cost, pixel
+     difference ~0). Same artwork, same sharpness on glass. */
+  try{g.imageSmoothingQuality='low';}catch(e){}
   var complete=true, normalA=1-burntQ;
   if(normalA>0.01){
     if(!drawLegFrame(g,set,lf,0,normalA))complete=false;
@@ -2588,6 +2771,8 @@ function bugSpriteCanvas(){
   }
   /* never cache a half-loaded assembly: retry next frame */
   bugCache.key=complete?key:'';
+  bugCache.force=complete?force:'';
+  bugCache.at=performance.now(); bugCache.since=0;
   return c;
 }
 function drawBugSprite(){
@@ -2632,6 +2817,11 @@ function drawBugSprite(){
 var flipUntil=0, bugCvDirty=null;
 function loop(ts){
   requestAnimationFrame(loop);
+  /* v30: cap at ~60fps. On a 120Hz ProMotion phone (Maria's
+     17 Pro) rAF fired 120x/s and the whole update+draw ran
+     twice as often for no visible gain — she was animated for
+     60. dt stays the real elapsed time, so speed is unchanged. */
+  if(lastTs&&ts-lastTs<15)return;
   var dt=lastTs?Math.min(0.05,Math.max(0.001,(ts-lastTs)/1000)):1/60;
   lastTs=ts;
   /* she only lives in the game: wandering behind the welcome/menu
@@ -2697,8 +2887,30 @@ function show(id,flip){
   });
   state=id||'main';
   if(flip)flipUntil=performance.now()+1050; /* keep drawing under the flip */
-  if(state==='menu'||state==='welcome'){warmBgs();warmFxSoon();}
+  /* v30 deferred loading: each screen's art + the sprite sheets
+     load while he looks at the screen before it */
+  if(state==='welcome'){deferArt('menuArt');loadTier(SPR.tier);}
+  if(state==='menu'){
+    /* splash+welcome art (2x 1170x2532 decoded) never returns;
+       free it instead of keeping it resident through the game */
+    var sp=$('splash').querySelector('img'); if(sp)sp.removeAttribute('src');
+    var wa=$('welcome').querySelector('img.art'); if(wa)wa.removeAttribute('src');
+  }
+  if(state==='menu'){
+    menuSeen=true;deferArt('instrArt');refreshThumbs();loadTier(SPR.tier);
+    warmBgs();warmFxSoon();
+  }
   cv.style.visibility=(state==='splash'||state==='welcome')?'hidden':'visible';
+  mainDirtyFull=true; mainPrevRect=null;
+  if(state==='instructions'){
+    bugCv.style.width=view.cssW+'px'; bugCv.style.height=view.cssH+'px';
+    bugCv.width=cv.width; bugCv.height=cv.height;
+    bugCtx.imageSmoothingEnabled=true;
+    try{bugCtx.imageSmoothingQuality='medium'}catch(e){}
+    bugCvDirty=null;
+  }else if(bugCv.width>1){
+    bugCv.width=1; bugCv.height=1; /* free the full-res layer */
+  }
   bugCv.style.display=(state==='instructions')?'block':'none';
   if(state!=='main'){
     setWalking(false);cancelShock();tickleEnd();instrPtr=null;
@@ -2805,7 +3017,7 @@ function instrPtrEnd(e){
 $('instructions').addEventListener('pointerup',instrPtrEnd);
 $('instructions').addEventListener('pointercancel',instrPtrEnd);
 $('resetBtn').addEventListener('click',function(){
-  customStart=null;customBg=null;idbDel('start');idbDel('bg');bgCache={};
+  customStart=null;customBg=null;idbDel('start');idbDel('bg');bgCache={};bgDirty=true;
   var wasCute=S.cute;
   S.cute=true;S.sound=true;S.swipe=true;S.feed=true;S.size=1;
   if(!wasCute)swapShell();
@@ -2832,7 +3044,7 @@ function swapShell(){
   ['md','hd'].forEach(function(tier){
     var set=SPR[tier]; if(!set)return;
     var old=set.shell;
-    set.shell=img('assets/'+(S.cute?'shell_cute':'shell')+(tier==='hd'?'_hd':'_md')+'.webp');
+    set.shell=img('assets/'+(S.cute?'shell_cute':'shell')+(tier==='hd'?'_hd':'_sm')+'.webp');
     if(set.shell.decode)set.shell.decode().catch(function(){});
     try{old.src='';}catch(e){}
   });
@@ -2866,7 +3078,7 @@ function bindPhoto(inputId,which){
     idbSet(which,f);
     blobToImg(f,function(i){
       if(which==='start')customStart=i; else customBg=i;
-      bgCache={}; refreshThumbs(); warmBgs();
+      bgCache={}; refreshThumbs(); warmBgs(); bgDirty=true;
     });
   });
 }
@@ -2954,6 +3166,7 @@ function isSwipe(dx,dy){
 function doSwipe(dx){
   if(deskAnim>0||deskTarget!==null)return false;
   deskDir=dx<0?1:-1; deskTarget=!deskOn; deskAnim=1; menuTapCount=0;
+  if(deskTarget)loadPlasma(); /* zap art decodes during the slide */
   if(bug.mode==='tickle'||bug.mode==='ouch'){bug.mode='idle';bug.t=0;bug.wiggle=0;bug.rest=0.3;}
   cancelShock(); /* smoke/zap never ride over the slide */
   play('feed');
@@ -3105,12 +3318,14 @@ window.addEventListener('devicemotion',function(e){
   lastAcc={x:a.x,y:a.y,z:a.z};
 });
 
-/* GitHub Pages package only. v25 cache-proofing, v29: the old
+/* GitHub Pages package only. v25 cache-proofing, v30: the old
    cache-first worker served the PREVIOUS version on the first
    entry after every publish — which is how a fixed black band
    "came back" on his phone. Now: sw.js is fetched bypassing
    the HTTP cache (updateViaCache:'none'), an update check runs
-   on every entry, sw.js (v29) answers navigations network-first
+   on every entry, sw.js (v30) answers navigations network-first
+   and assets cache-first (the old stale-while-revalidate
+   refetched and re-cached every asset on every entry)
    (revalidating, cache only as offline fallback) and, when a
    new worker replaces an old one, reloads its pages itself —
    so an old home-screen shortcut can never keep showing a

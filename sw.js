@@ -1,15 +1,22 @@
-/* iBug service worker v29.
+/* iBug service worker v30.
    The old worker was cache-first for everything, so the first
    entry after every publish still ran the PREVIOUS version
    (stale-while-revalidate only fixed the entry after that) —
    that is how a fixed black band "came back" on the phone.
    Now navigations/HTML are NETWORK-FIRST with revalidation
-   (cache is only the offline fallback), assets stay
-   stale-while-revalidate, audio bypasses the worker, and when
+   (cache is only the offline fallback), assets are
+   cache-first (v30), audio bypasses the worker, and when
    this worker replaces an older one it reloads its pages once
    so an old home-screen shortcut can never keep showing a
-   stale build. */
-var CACHE='ibug-v29';
+   stale build.
+   v30: assets are CACHE-FIRST. The old stale-while-revalidate
+   refetched and re-cached every asset (megabytes of sprite
+   sheets) on every entry, competing with the game itself —
+   part of the "internet discada" slowness on both phones.
+   Assets only change with a version bump, and the bump renames
+   the cache, so cache-first can never serve a stale asset
+   beside a fresh page. */
+var CACHE='ibug-v30';
 self.addEventListener('install',function(e){self.skipWaiting()});
 self.addEventListener('activate',function(e){
   e.waitUntil(caches.keys().then(function(ks){
@@ -47,10 +54,10 @@ self.addEventListener('fetch',function(e){
     return;
   }
   e.respondWith(caches.match(e.request).then(function(hit){
-    var net=fetch(e.request).then(function(res){
+    if(hit)return hit; /* cache-first: no refetch per entry */
+    return fetch(e.request).then(function(res){
       if(res.ok){var copy=res.clone();caches.open(CACHE).then(function(c){c.put(e.request,copy)})}
       return res;
-    }).catch(function(){return hit});
-    return hit||net;
+    });
   }));
 });
